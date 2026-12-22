@@ -20,7 +20,7 @@ class JointDelta(ActionSpace):
 
     def instructions(self):
         return f"""Reply with ONE JSON object and nothing else:
-{{"thought": "...", "actions": [{{"joints": [d1, d2, ...], "gripper": "open"|"close"|"keep", "duration": s}}], "done": false}}
+{{"thought": "<what you see and why you move this way, one or two short sentences>", "actions": [{{"joints": [d1, d2, ...], "gripper": "open"|"close"|"keep", "duration": s}}], "done": false}}
 - joints: change of every arm joint in degrees, same order as sensors.joint_pos (which is in radians); small steps (<10).
 - Give 1-{self.max_actions} actions. "done": true only when the task is finished."""
 

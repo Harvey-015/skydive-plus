@@ -54,6 +54,7 @@
   <button id="end" aria-label="end the run">End run</button>
   <span id="state">connecting…</span>
   <span>TASK: <span id="task">-</span></span>
+  <button id="thoughts" aria-label="open the reasoning window">思路窗口</button>
   <button id="help" aria-label="instructions for Skydive">给 Skydive 的说明</button>
 </div>
 
@@ -89,7 +90,7 @@
 
 <form id="line">
   <input id="cmd" aria-label="command" autocomplete="off" spellcheck="false"
-         placeholder="or type several moves and press Enter:  x+3 y-2 ; z-5 ; close ; z+10">
+         placeholder="or type several moves and press Enter:  x+3 y-2 ; z-5 ; close ; z+10   # why">
   <button aria-label="send command">SEND</button>
 </form>
 
@@ -153,6 +154,7 @@ $("line").onsubmit = async (ev) => {
 };
 $("start").onclick = () => post("start");
 $("new").onclick = () => post("start", {seed: Math.floor(Math.random() * 1e6)});
+$("thoughts").onclick = () => window.open("/thoughts", "thoughts", "width=560,height=900");
 $("end").onclick = () => post("stop");
 
 function arrow(x1, y1, x2, y2, color, label) {
@@ -238,6 +240,7 @@ How it works:
 - The arrows in the lower left of each camera picture show where +X, +Y and +Z point in that picture. The pink cross lies on the table directly below the gripper; each of its arms is 5 cm long, so use it to judge distances.
 - Keyboard: W/S = +X/-X, A/D = +Y/-Y, R/F = up/down, Q/E = turn, O/C = open/close, Space = HALT, 1-4 = step size.
 - Or type several moves in the command box and press Enter, for example: x+3 y-2 ; z-5 ; close ; z+10   (cm; r+15 turns 15 degrees)
+- The user follows your reasoning in another window. Give a short reason in Chinese after a # at the end of a command: what you see and why you move this way, for example: x+3 y-2 # 方块在十字右前方，先对准. Before using buttons or keys you can enter a reason alone, starting with #; it goes with the next move. One reason per group of moves is enough, and never let it delay HALT.
 
 Tips:
 - First bring the center of the pink cross under the object, comparing the front and side cameras (the arm may hide it from the top camera). Turn the gripper so its fingers are parallel to two sides of the object. Then go down; a cube is grasped with the tip at about z=2 cm.

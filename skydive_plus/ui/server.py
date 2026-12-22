@@ -7,6 +7,8 @@ thread-safe commands (stop, new instruction, a panel press).
     skydive ui                       # http://127.0.0.1:8000
     skydive ui model=panel           # you / Skydive / Claude computer use press the buttons
     skydive ui --skydive             # one-screen page made for Skydive: /skydive
+
+/thoughts shows, step by step, what the model saw, its stated reason, the action and the result.
 """
 from __future__ import annotations
 
@@ -15,19 +17,21 @@ import json
 import queue
 import socket
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
 from ..core.config import CONFIG_DIR, load_config
 from ..core.session import Session
-from .commands import HALT, parse_command
+from .commands import HALT, parse_command, split_reason
 
 STATIC = Path(__file__).parent / "static"
+MAX_REASON = 500        # characters
 
 # `skydive ui --skydive`: the arm keeps moving while the operator looks and presses, and the
 # run lasts until it is done or stopped
@@ -61,6 +65,7 @@ class App:
         self.session: Session | None = None
         self.error: str | None = None
         self.summary: dict | None = None
+        self.reason = ""                     # stated by the operator, for the next action
         self.cmds: "queue.Queue[tuple[str, Any]]" = queue.Queue()
         self.busy = threading.Event()        # a run is in progress
         self.ready = threading.Event()       # first session built (or failed)
@@ -150,6 +155,31 @@ class App:
                        notes=s.notes, panel=hasattr(s.model, "submit"))
         return out
 
+    def thoughts(self) -> dict:
+        """This run as the /thoughts page shows it."""
+        s = self.session
+        out: dict[str, Any] = {"error": self.error, "running": self.busy.is_set(), "summary": self.live()["summary"],
+                               "reason": self.reason, "steps": []}
+        if s:
+            thinking = out["running"] and bool(s.status.get("thinking")) and s.think_start is not None
+            out.update(task=s.task, model=s.cfg["model"].get("model", s.cfg["model"].get("type")),
+                       panel=hasattr(s.model, "submit"),
+                       thinking=round(time.monotonic() - s.think_start, 1) if thinking else None,
+                       steps=[{**e, "pics": list(e["pics"])} for e in list(s.steps)[-60:]])
+        return out
+
+    def step_picture(self, step: str, cam: str) -> bytes | None:
+        for e in list(self.session.steps) if self.session else []:
+            if str(e["id"]) == step:
+                return e["pics"].get(cam)
+        return None
+
+    def _take_reason(self, given: Any) -> str:
+        """The reason for an action: given with it, or stated just before it."""
+        reason = str(given or "").strip()[:MAX_REASON] or self.reason
+        self.reason = ""
+        return reason
+
     def options(self) -> dict:
         return {g: sorted(p.stem for p in (CONFIG_DIR / g).glob("*.yaml")) for g in SWITCHABLE}
 
@@ -172,22 +202,28 @@ class App:
         if cmd == "command":
             if s.cfg["action_space"].get("type") != "ee_delta":
                 return 409, {"error": "commands need action_space=ee_delta"}
+            text, reason = split_reason(str(body.get("text", "")))
+            if reason and not text:
+                self.reason = reason[:MAX_REASON]
+                return 200, {"ok": True}
             try:
-                replies = parse_command(str(body.get("text", "")))
+                replies = parse_command(text)
             except ValueError as e:
                 return 400, {"error": str(e)}
+            if any(r is not HALT for r in replies):
+                reason = self._take_reason(reason)
             for r in replies:
                 if r is HALT:
                     s.halt()
                 else:
-                    s.model.submit(json.dumps(r))
+                    s.model.submit(json.dumps({**r, "thought": reason}))
             return 200, {"ok": True}
         if cmd == "panel":
             reply = body.get("raw")
             if reply is None:
                 act = {"move": body.get("move", [0, 0, 0]), "rotate": body.get("rotate", 0),
                        "gripper": body.get("gripper", "keep"), "duration": body.get("duration", 0.5)}
-                reply = json.dumps({"thought": "panel", "actions": [act],
+                reply = json.dumps({"thought": self._take_reason(body.get("thought")), "actions": [act],
                                     "done": bool(body.get("done", False))})
             s.model.submit(str(reply))
             return 200, {"ok": True}
@@ -198,6 +234,7 @@ class App:
                 s.mode = body["mode"]
             if s and hasattr(s.model, "clear"):
                 s.model.clear()
+            self.reason = ""
             self.busy.set()          # so an immediate panel press is accepted
             self.cmds.put(("run", body.get("seed")))
             return 200, {"ok": True}
@@ -282,14 +319,19 @@ def make_handler(app: App, bind_host: str = "127.0.0.1"):
                 self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif path == "/skydive":
                 self._send(200, (STATIC / "skydive.html").read_bytes(), "text/html; charset=utf-8")
+            elif path == "/thoughts":
+                self._send(200, (STATIC / "thoughts.html").read_bytes(), "text/html; charset=utf-8")
+            elif path == "/api/thoughts":
+                self._json(200, app.thoughts())
             elif path == "/api/live":
                 self._json(200, app.live())
             elif path == "/api/state":
                 self._json(200, app.state())
             elif path == "/api/options":
                 self._json(200, app.options())
-            elif path.startswith("/frame/") and path.endswith(".jpg"):
-                img = app.frame(path[len("/frame/"):-4])
+            elif path.startswith(("/frame/", "/step/")) and path.endswith(".jpg"):
+                kind, _, name = unquote(path[1:-4]).partition("/")
+                img = app.frame(name) if kind == "frame" else app.step_picture(*name.partition("/")[::2])
                 if img is None:
                     self._json(404, {"error": "no frame"})
                 else:

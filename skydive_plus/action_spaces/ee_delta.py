@@ -37,7 +37,7 @@ class EEDelta(ActionSpace):
 
     def instructions(self) -> str:
         return f"""Reply with ONE JSON object and nothing else:
-{{"thought": "<one short sentence>",
+{{"thought": "<what you see and why you move this way, one or two short sentences>",
   "actions": [{{"move": [dx, dy, dz], "rotate": dyaw, "gripper": "open"|"close"|"keep", "duration": seconds}}],
   "done": false}}
 - move: gripper-tip displacement in {self.unit}, robot base frame: +x forward (away from robot base),

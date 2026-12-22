@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型思路</title>
+<style>
+  :root { --bg:#eef0f4; --card:#fff; --ink:#151a26; --muted:#566074; --line:#d5dae4; --accent:#2457d6; --ok:#14803a; --bad:#a3211a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { position:sticky; top:0; z-index:1; background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; }
+  #now { font-weight:700; font-size:18px; }
+  #now.think { color:var(--accent); } #now.ok { color:var(--ok); } #now.bad { color:var(--bad); }
+  .muted { color:var(--muted); font-size:14px; }
+  main { max-width:900px; margin:0 auto; padding:12px 16px; display:grid; gap:12px; }
+  .step { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .step:first-child { border:2px solid var(--accent); }
+  .pics { display:flex; gap:6px; margin:6px 0; }
+  .pics figure { margin:0; flex:0 1 200px; min-width:0; }
+  .pics img { display:block; width:100%; aspect-ratio:4/3; object-fit:cover; background:#222; border-radius:6px; }
+  .pics figcaption { color:var(--muted); font-size:12px; }
+  .why { font-size:18px; margin:4px 0; overflow-wrap:anywhere; }
+  .why.none { color:var(--muted); font-size:15px; }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:6px 0 0; }
+  dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+  .bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <div id="now" role="status">连接中…</div>
+  <div class="muted">模型：<span id="model">-</span> · 任务：<span id="task">-</span></div>
+  <div class="muted">理由是模型自己写下的说明，不是它内部的完整思考过程。</div>
+</header>
+<main id="steps"></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const shown = new Map();          // step id -> [content key, element]
+
+function el(tag, text = "", cls = "") {
+  const e = document.createElement(tag);
+  e.textContent = text; e.className = cls;
+  return e;
+}
+
+function actionText(a) {
+  const out = [], [x, y, z] = a.move_cm || [0, 0, 0];
+  if (x) out.push(`${x > 0 ? "前" : "后"} ${Math.abs(x)} cm`);
+  if (y) out.push(`${y > 0 ? "左" : "右"} ${Math.abs(y)} cm`);
+  if (z) out.push(`${z > 0 ? "上" : "下"} ${Math.abs(z)} cm`);
+  if (a.rotate_deg) out.push(`${a.rotate_deg > 0 ? "左转" : "右转"} ${Math.abs(a.rotate_deg)}°`);
+  if (a.joints_deg) out.push(`关节 ${a.joints_deg.join(", ")}°`);
+  if (a.gripper) out.push(a.gripper === "close" ? "闭合夹爪" : "张开夹爪");
+  return out.join("、") || "保持不动";
+}
+
+function resultText(s) {
+  if (!s.after) return "执行中…";
+  const p = (s.after.tcp_pos_m || []).map(v => (v * 100).toFixed(1));
+  const out = [`指尖到 x=${p[0]} y=${p[1]} z=${p[2]} cm`, s.after.gripper === "closed" ? "夹爪闭合" : "夹爪张开"];
+  if (s.after.touching !== undefined) out.push(s.after.touching ? "手指碰到东西" : "手指没碰到东西");
+  return out.join("，");
+}
+
+function card(s, n) {
+  const box = el("section", "", "step"), dl = document.createElement("dl");
+  const row = (name, text, cls) => dl.append(el("dt", name), el("dd", text, cls));
+  box.append(el("div", `第 ${n} 步 · 仿真 ${s.t} 秒 · 用时 ${s.latency} 秒`, "muted"));
+  box.append(s.thought ? el("div", s.thought, "why") : el("div", "这一步没有写理由", "why none"));
+  if (s.pics.length) {
+    const pics = el("div", "", "pics");
+    for (const c of s.pics) {
+      const f = el("figure"), img = new Image();
+      img.src = `/step/${s.id}/${encodeURIComponent(c)}.jpg`;
+      img.alt = "决定时的画面 " + c;
+      f.append(img, el("figcaption", c));
+      pics.append(f);
+    }
+    box.append(pics);
+  }
+  if (s.error) row("出错", s.error, "bad");
+  if (s.actions.length) row("动作", s.actions.map(actionText).join(" → "));
+  if (s.done) row("判断", "任务已完成");
+  if (s.notes.length) row("安全层", s.notes.join("；"));
+  row("结果", resultText(s));
+  box.append(dl);
+  return box;
+}
+
+function render(T) {
+  const sm = T.summary;
+  const [text, cls] = T.error ? ["出错：" + T.error, "bad"]
+    : T.running ? (T.reason ? ["准备操作：" + T.reason, "think"]
+      : T.thinking === null ? ["正在执行动作", ""]
+      : [`${T.panel ? "在看画面、等下一次操作" : "思考中"} ${T.thinking.toFixed(1)} 秒`, "think"])
+    : sm ? (sm.success ? ["已结束：成功", "ok"] : [`已结束：${sm.success === null ? "没有自动判定" : "没有成功"}（${sm.reason}）`, "bad"])
+    : ["还没有开始", ""];
+  $("now").textContent = text; $("now").className = cls;
+  $("model").textContent = T.panel ? "网页操作者（Skydive、Claude 或人）" : T.model || "-";
+  $("task").textContent = T.task || "-";
+  const ids = new Set(T.steps.map(s => s.id));
+  for (const [id, [, e]] of shown) if (!ids.has(id)) { e.remove(); shown.delete(id); }
+  for (const s of T.steps) {
+    const key = JSON.stringify(s), old = shown.get(s.id);
+    if (old && old[0] === key) continue;
+    const e = card(s, s.n);
+    if (old) old[1].replaceWith(e); else $("steps").prepend(e);
+    shown.set(s.id, [key, e]);
+  }
+}
+
+async function poll() {
+  try { render(await (await fetch("/api/thoughts")).json()); }
+  catch { $("now").textContent = "和程序断开了"; $("now").className = "bad"; }
+  setTimeout(poll, 300);
+}
+poll();
+</script>
+</body>
+</html>

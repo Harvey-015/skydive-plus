@@ -13,6 +13,7 @@ Two timing modes (config ``run.mode``):
 from __future__ import annotations
 
 import io
+import itertools
 import math
 import threading
 import time
@@ -23,7 +24,43 @@ from typing import Any
 import numpy as np
 
 from .registry import build
-from .types import Decision, Observation
+from .types import Decision, EEGoal, JointGoal, Observation
+
+# never repeats, also after a restart, so an open page can tell old steps from new ones
+_step_ids = itertools.count(int(time.time() * 1000))
+
+
+def _jpeg(img) -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, format="JPEG", quality=75)
+    return buf.getvalue()
+
+
+def _tip(live: dict) -> dict:
+    return {k: live[k] for k in ("tcp_pos_m", "gripper", "touching") if k in live}
+
+
+def _describe(goals: list, ref: dict) -> list[dict]:
+    """The decision's actions as plain changes (cm, degrees), whatever the action space."""
+    out = []
+    pos, yaw, q = ref.get("pos"), ref.get("yaw"), ref.get("q")
+    for g in goals:
+        a: dict[str, Any] = {}
+        if isinstance(g, EEGoal):
+            if g.pos is not None and pos is not None:
+                a["move_cm"] = np.round((g.pos - np.asarray(pos)) * 100, 1).tolist()
+                pos = g.pos
+            if g.yaw is not None and yaw is not None:
+                a["rotate_deg"] = round(math.degrees(g.yaw - yaw), 1)
+                yaw = g.yaw
+        elif isinstance(g, JointGoal) and g.q is not None and q is not None:
+            a["joints_deg"] = np.round(np.degrees(g.q - np.asarray(q)), 1).tolist()
+            q = g.q
+        if g.gripper is not None:
+            a["gripper"] = "close" if g.gripper > 0.5 else "open"
+        out.append(a)
+    return out
 
 
 class Session:
@@ -62,6 +99,8 @@ class Session:
 
         self.status: dict[str, Any] = {"state": "idle"}
         self.log: deque[dict] = deque(maxlen=200)
+        self.steps: deque[dict] = deque(maxlen=200)   # this run's decisions, for the reasoning window
+        self.think_start: float | None = None
         self.ui_frames: dict[str, bytes] = {}
         self._next_ui = 0.0
         self.goals: deque = deque()
@@ -79,6 +118,8 @@ class Session:
 
     def observe(self) -> Observation:
         self._update_live()       # the UI shows exactly what the model is about to see
+        if not self.pipelined:    # the last decision has been carried out: this is its result
+            self._close_step()
         p, R = self.sim.tcp_pose()
         tcp_yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
         state = {"tcp_pos_m": [round(float(v), 4) for v in p],
@@ -151,7 +192,6 @@ class Session:
         now = time.monotonic()
         if not force and now < self._next_ui:
             return
-        from PIL import Image
         frames = {}
         for cam in self.ui_cameras:
             if cam in self.perception.names:          # real camera: its newest frame
@@ -160,9 +200,7 @@ class Session:
                     continue
             else:
                 img = self.sim.render(cam, *self.ui_size)
-            buf = io.BytesIO()
-            Image.fromarray(img).save(buf, format="JPEG", quality=75)
-            frames[cam] = buf.getvalue()
+            frames[cam] = _jpeg(img)
         self.ui_frames = frames
         # where rendering is slow (no GPU) the live view gets at most a quarter of the time
         after = time.monotonic()
@@ -206,7 +244,7 @@ class Session:
         prompt = self.prompt.build(obs, self.feedback)
         self._last_prompt_text = prompt.turns[-1].text
         self.feedback = []
-        t0 = time.monotonic()
+        t0 = self.think_start = time.monotonic()
         try:
             raw, usage = self.model.act(prompt, obs)
         except InterruptedError:
@@ -230,7 +268,7 @@ class Session:
         self.latencies.append(d.latency)
         safe = []
         self.notes = []
-        ref = self.controller.reference(self.sim)
+        start = ref = self.controller.reference(self.sim)
         for g in d.goals:
             g, notes = self.safety.filter(g, ref, self.sim)
             self.feedback += notes
@@ -249,6 +287,23 @@ class Session:
                  "prompt_text": prompt_text}
         self.log.append(entry)
         self.recorder.decision(entry, obs.images)
+        if d.error != "stopped":
+            self._add_step(d, obs, start)
+
+    # ------------------------------------------------------------------ reasoning window
+    def _add_step(self, d: Decision, obs: Observation, start: dict):
+        self._close_step()
+        if hasattr(self.model, "submit"):      # whoever operates the page saw the page's pictures
+            pics = dict(self.ui_frames)
+        else:
+            pics = {n: _jpeg(img) for n, img in obs.images.items()} if self.ui_cameras else {}
+        self.steps.append({"id": next(_step_ids), "n": self.decisions, "t": round(obs.t, 2), "latency": round(d.latency, 2),
+                           "thought": d.thought, "actions": _describe(d.goals, start), "notes": list(self.notes),
+                           "error": d.error, "done": d.done, "before": _tip(self.live), "after": None, "pics": pics})
+
+    def _close_step(self):
+        if self.steps and self.steps[-1]["after"] is None:
+            self.steps[-1]["after"] = _tip(self.live)
 
     # ------------------------------------------------------------------ physics
     def _control_tick(self):
@@ -278,6 +333,7 @@ class Session:
 
     def run(self, seed: int | None = None, viewer: bool = False) -> dict:
         self._stop.clear()
+        self.steps.clear()
         self.reset(seed)
         model_name = self.cfg["model"].get("model", self.cfg["model"]["type"])
         self.recorder.start(self.cfg, {"model": str(model_name)})
@@ -289,6 +345,9 @@ class Session:
             reason = self._run_sync(viewer) if self.mode == "sync" else self._run_realtime(viewer)
         finally:
             self.status = {"state": "idle"}
+            self.think_start = None
+        self._update_live()
+        self._close_step()
         summary = {
             # success is only known for the scene's own task
             "reason": reason, "success": None if self.custom_task else self.scene.success(self.sim), "sim_time": round(self.sim.time, 2),

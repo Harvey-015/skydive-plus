@@ -2,6 +2,7 @@
 
 The /skydive page sends these for its buttons, keys and command box, so that an operator
 who works through the screen has one small language, and several moves fit in one entry.
+Text after ``#`` is the operator's reason: ``x+3 y-2  # the cube is right of the cross``.
 """
 from __future__ import annotations
 
@@ -24,6 +25,12 @@ TOKEN = re.compile(r"""\s*(?:
   | (?P<act>open|close|stop|halt|done) \b
   | (?P<sep>[;,\n]|then\b)
 )(?:\s*(?:cm|deg|°))?""", re.X)
+
+
+def split_reason(text: str) -> tuple[str, str]:
+    """-> (commands, reason)"""
+    commands, _, reason = text.partition("#")
+    return commands.strip(), reason.strip()
 
 
 def _move(d: dict[str, float]) -> list[dict]:
@@ -81,7 +88,7 @@ def parse_command(text: str) -> list:
     def send(done=False):
         nonlocal chunk
         if chunk or done:
-            out.append({"thought": "command", "actions": chunk, "done": done})
+            out.append({"thought": "", "actions": chunk, "done": done})
         chunk = []
 
     for a in actions:

@@ -54,6 +54,7 @@
   <span class="muted">模式：<b id="mode">-</b></span>
   <span class="muted">决策次数：<b id="decisions">0</b></span>
   <a href="/skydive" class="muted">Skydive 操控页</a>
+  <a href="/thoughts" target="thoughts" class="muted" id="thoughts" aria-label="open the reasoning window">思路窗口</a>
   <span id="msg" class="muted"></span>
 </header>
 
@@ -106,6 +107,9 @@
         </select>
         <span class="muted">先按“开始”。坐标：+X 远离底座，+Y 机器人左侧，+Z 向上</span>
       </div>
+      <input id="reason" style="width:100%; margin-top:8px" maxlength="500" autocomplete="off"
+             aria-label="reason for the next press: what you see and why you move this way"
+             placeholder="理由（选填，随下一次按键发出）：看到什么、为什么动">
       <div class="pad" id="pad">
         <button data-rot="15" aria-label="rotate left">⟲ 左转 15°</button>
         <button data-move="1,0,0" aria-label="forward +X">↑ 前 +X</button>
@@ -230,11 +234,12 @@ $("stop").onclick = () => post("stop");
 $("reset").onclick = () => post("reset");
 $("send-raw").onclick = () => post("panel", {raw: $("raw").value});
 document.querySelectorAll("#pad button").forEach(b => b.onclick = () => {
-  const step = parseFloat($("step").value);
-  if (b.dataset.move) post("panel", {move: b.dataset.move.split(",").map(v => +v * step)});
-  else if (b.dataset.rot) post("panel", {rotate: +b.dataset.rot});
-  else if (b.dataset.grip) post("panel", {gripper: b.dataset.grip, duration: 0.8});
-  else if (b.dataset.done) post("panel", {done: true});
+  const step = parseFloat($("step").value), thought = $("reason").value;
+  const press = async (act) => { if (await post("panel", {...act, thought}) && $("reason").value === thought) $("reason").value = ""; };
+  if (b.dataset.move) press({move: b.dataset.move.split(",").map(v => +v * step)});
+  else if (b.dataset.rot) press({rotate: +b.dataset.rot});
+  else if (b.dataset.grip) press({gripper: b.dataset.grip, duration: 0.8});
+  else if (b.dataset.done) press({done: true});
 });
 $("apply").onclick = () => {
   const ovs = [...document.querySelectorAll("#modules select")].map(s => `${s.dataset.group}=${s.value}`);

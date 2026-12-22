@@ -1,6 +1,6 @@
 import pytest
 
-from skydive_plus.ui.commands import HALT, parse_command
+from skydive_plus.ui.commands import HALT, parse_command, split_reason
 
 
 def moves(text):
@@ -28,10 +28,15 @@ def test_long_moves_are_split_and_chunked():
 
 def test_stop_and_done():
     out = parse_command("z-5; stop; done")
-    assert out[0]["actions"] and out[1] is HALT and out[2] == {"thought": "command", "actions": [], "done": True}
+    assert out[0]["actions"] and out[1] is HALT and out[2] == {"thought": "", "actions": [], "done": True}
 
 
 @pytest.mark.parametrize("bad", ["", "  ; ", "fly", "x", "x+3 banana", "up", "z-500", "closed", "x+1.2.3"])
 def test_nothing_runs_when_part_is_not_understood(bad):
     with pytest.raises(ValueError):
         parse_command(bad)
+
+
+def test_reason_after_hash():
+    assert split_reason("x+3 y-2 # 方块在右边, z-5") == ("x+3 y-2", "方块在右边, z-5")
+    assert split_reason("# only a reason") == ("", "only a reason") and split_reason("z-5") == ("z-5", "")

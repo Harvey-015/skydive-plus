@@ -46,6 +46,8 @@ python scripts/fetch_assets.py
 
 Skydive 操控页（`tests/test_commands.py`、`tests/test_skydive_page.py`）：短命令解析和报错、只用短命令抓起方块、HALT 停住并清空排队、辅助线与渲染画面对得上、夹爪相机能看到指尖下的方块。没有用真的 Skydive 测过。
 
+思路窗口（`tests/test_thoughts.py`）：理由、动作、结果和画面逐步对应，单独的理由只附到下一个动作，新运行清空，非网页模型显示它实际收到的画面。
+
 没有 GPU 的机器（如 CI、云容器）画面用 CPU 渲染，界面刷新会明显拖慢仿真；测试里把界面刷新率降到 2 帧/秒。
 
 ## CI
