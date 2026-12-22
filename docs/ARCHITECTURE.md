@@ -69,6 +69,17 @@
 - `POST /api/command`（短命令）、`GET /api/live`（页面高频读取的小状态）。`Session.halt()` 立即停住并清空排队的动作，运行不结束。
 - 预设：`run.mode=realtime`、最长 1800 秒、三个 640×480 画面。渲染慢的机器上，界面画面最多占四分之一时间，让机械臂优先。
 
+## 已实现：双臂机器人
+- 配置：`arm` 的 `type: multi`（`arms/base.py` 的 `MultiArm`）由若干普通手臂组成，`common` 是共同字段，`arms` 按名字写不同处，字符串里的 `{arm}` 换成手臂名。末端配置只写一份，每只手臂各用一个。`configs/aloha.yaml` 是完整的运行配置（运行配置可用 `base:` 只写和另一个文件的不同处）。代码不认识 ALOHA 这个名字；测试里用两只 PiPER 验证过同一套代码。
+- 仿真后端：`SimBackend.arms` 按名字给出每只手臂，各自提供原来的单臂接口（关节、夹爪、工具位姿、雅可比、触碰）；单臂机器人是 `{"": 自己}`。所以执行层、传感器、安全层的单臂实现不用改，由 `controllers/multi.py` 和 `Safety.filter_all` 逐臂调用。
+- 动作：`MultiArmActions` 包住 `ee_delta` 或 `joint_delta`，每个动作写成 `{"left": {...}, "right": {...}, "duration": s}`，同一动作里的手臂同时动，没写的不动；对应 `MultiGoal`。观察里的 `state`、`sensors` 和界面的 `live.arms` 也按手臂名分开。
+- 坐标：各手臂用同一套世界坐标，+X 远离操作者，+Y 左。ALOHA 摆成桌面中心在 (0.5, 0)，与单臂场景的桌面位置一致。
+- 防碰撞：`workspace` 安全层的 `guard` 在每个控制步算两臂最小间距，按接近速度提前 0.1 秒判断，将小于 `arm_clearance`（2 cm）时停住并清空排队动作，同时告诉模型；分开的动作总是允许。每只手臂还可以用 `reach_low` / `reach_high` 限定够得到的范围。`safety=none` 时没有这些保护。
+- 腕部摄像头：相机名 `gripper` 在双臂机器人上展开成 `gripper_left`、`gripper_right`；末端配置的 `camera` 指定用模型自带的相机（ALOHA 用自带的 D405 位置和竖直视角）。
+- 执行层：`diff_ik` 新增 `servo_delay`，给关节响应慢的手臂用（ALOHA 的关节阻尼大，原来的逐步修正会振荡）。
+- 任务（`scenes/dual.py`）：`dual_handover` 要求两只夹爪在空中同时夹住过长条，最后放进右侧区域并松开；`dual_lift` 要求双手夹住抬高 10 cm 以上且倾斜小于 10°。脚本基线按场景给的步骤执行。
+- 限制：夹爪始终竖直朝下，只能绕竖直轴转；原有的单臂任务可以在 ALOHA 上打开，但脚本基线不会做。
+
 ## 尚未实施的设计（2026-12-21 确认）
 要点：
 

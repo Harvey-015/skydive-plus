@@ -24,11 +24,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-import yaml
-
-from ..core.config import CONFIG_DIR, load_config
+from ..core.config import CONFIG_DIR, load_config, read_file
 from ..core.session import Session
-from .commands import HALT, parse_command, split_reason
+from .commands import HALT, parse_command, pick_arms, split_reason
 
 STATIC = Path(__file__).parent / "static"
 MAX_REASON = 500        # characters
@@ -36,7 +34,13 @@ MAX_REASON = 500        # characters
 # `skydive ui --skydive`: the arm keeps moving while the operator looks and presses, and the
 # run lasts until it is done or stopped
 SKYDIVE_PRESET = ["model=panel", "run.mode=realtime", "run.max_time=1800", "run.max_decisions=100000",
-                  "run.ui_cameras=[front, side, gripper]", "run.ui_size=[640, 480]"]
+                  "run.ui_size=[640, 480]"]
+
+
+def skydive_preset(config: str | None) -> list[str]:
+    """The preset, with a wrist camera in view; a config that already shows one keeps its choice."""
+    shown = (read_file(config).get("run") or {}).get("ui_cameras") or [] if config else []
+    return SKYDIVE_PRESET + ([] if "gripper" in shown else ["run.ui_cameras=[front, side, gripper]"])
 
 # groups that can be switched from the page
 SWITCHABLE = ["model", "arm", "end_effector", "scene", "perception", "action_space",
@@ -45,7 +49,7 @@ SWITCHABLE = ["model", "arm", "end_effector", "scene", "perception", "action_spa
 
 def _group_selection(config_path: str | None, overrides: list[str]) -> dict[str, str]:
     path = Path(config_path) if config_path else CONFIG_DIR / "default.yaml"
-    sel = dict((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("defaults") or {})
+    sel = dict(read_file(path).get("defaults") or {})
     for ov in overrides:
         k, _, v = ov.partition("=")
         if "." not in k and (CONFIG_DIR / k).is_dir():
@@ -56,6 +60,11 @@ def _group_selection(config_path: str | None, overrides: list[str]) -> dict[str,
 def _merge_overrides(old: list[str], new: list[str]) -> list[str]:
     keys = {o.partition("=")[0] for o in new}
     return [o for o in old if o.partition("=")[0] not in keys] + new
+
+
+def _arm_names(s: Session) -> list[str]:
+    """Names of the arms to choose from; empty for a robot with one arm."""
+    return list(s.sim.arms) if s.sim.multi_arm else []
 
 
 class App:
@@ -207,7 +216,7 @@ class App:
                 self.reason = reason[:MAX_REASON]
                 return 200, {"ok": True}
             try:
-                replies = parse_command(text)
+                replies = parse_command(text, _arm_names(s), str(body.get("arm") or ""))
             except ValueError as e:
                 return 400, {"error": str(e)}
             if any(r is not HALT for r in replies):
@@ -223,6 +232,12 @@ class App:
             if reply is None:
                 act = {"move": body.get("move", [0, 0, 0]), "rotate": body.get("rotate", 0),
                        "gripper": body.get("gripper", "keep"), "duration": body.get("duration", 0.5)}
+                if names := _arm_names(s):
+                    try:
+                        chosen = pick_arms(str(body.get("arm") or ""), names)
+                    except ValueError as e:
+                        return 400, {"error": str(e)}
+                    act = {**{n: act for n in chosen}, "duration": act["duration"]}
                 reply = json.dumps({"thought": self._take_reason(body.get("thought")), "actions": [act],
                                     "done": bool(body.get("done", False))})
             s.model.submit(str(reply))

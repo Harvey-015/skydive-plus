@@ -40,3 +40,25 @@ def test_nothing_runs_when_part_is_not_understood(bad):
 def test_reason_after_hash():
     assert split_reason("x+3 y-2 # 方块在右边, z-5") == ("x+3 y-2", "方块在右边, z-5")
     assert split_reason("# only a reason") == ("", "only a reason") and split_reason("z-5") == ("z-5", "")
+
+
+def test_commands_for_two_arms():
+    arms = ["left", "right"]
+
+    def acts(text, arm=""):
+        return [{k: (v["move"], v["gripper"]) for k, v in a.items() if k != "duration"}
+                for r in parse_command(text, arms, arm) for a in r["actions"]]
+
+    # no ; between them: at the same time. After a ; the last named arm goes on.
+    assert acts("left: x+3 right: y-2 ; z-5") == [
+        {"left": ([3, 0, 0], "keep"), "right": ([0, -2, 0], "keep")}, {"right": ([0, 0, -5], "keep")}]
+    assert acts("both: close ; l: up 2") == [
+        {"left": ([0, 0, 0], "close"), "right": ([0, 0, 0], "close")}, {"left": ([0, 0, 2], "keep")}]
+    assert acts("r+15 left 2", "right") == [{"right": ([0, 2, 0], "keep")}]      # a turn and a direction
+    # the longer move decides how many steps there are
+    assert acts("left: z+20 right: z+2") == [{"left": ([0, 0, 10], "keep"), "right": ([0, 0, 1], "keep")}] * 2
+    for bad in ("x+3", "middle: x+3", "left: fly"):
+        with pytest.raises(ValueError):
+            parse_command(bad, arms)
+    with pytest.raises(ValueError, match="one arm"):
+        parse_command("left: x+3")

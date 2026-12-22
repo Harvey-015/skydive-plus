@@ -11,6 +11,30 @@ COLORS = {
 }
 
 
+def table_world(bodies: str, option: str = "") -> str:
+    """The table with its light and cameras, plus the given bodies; ``option`` holds attributes
+    of MuJoCo's <option> element."""
+    return f"""
+<mujoco model="tabletop">
+  <option {option}/>
+  <visual><headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0 0 0"/>
+    <global offwidth="1280" offheight="960"/></visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.6 0.7 0.8" rgb2="0.2 0.25 0.3" width="256" height="1536"/>
+    <texture type="2d" name="wood" builtin="flat" rgb1="0.72 0.6 0.45" width="64" height="64"/>
+    <material name="table" texture="wood" reflectance="0.05"/>
+  </asset>
+  <worldbody>
+    <light pos="0.3 0 1.8" dir="0 0 -1" directional="true"/>
+    <geom name="table" type="plane" size="1.2 1.2 0.05" material="table"/>
+    <camera name="front" pos="1.45 0 0.95" xyaxes="0 1 0 -0.55 0 0.83" fovy="50"/>
+    <camera name="side" pos="0.5 -0.95 0.55" xyaxes="1 0 0 0 0.5 0.87" fovy="55"/>
+    <camera name="top" pos="0.5 0 1.3" xyaxes="0 -1 0 1 0 0" fovy="45"/>
+    {bodies}
+  </worldbody>
+</mujoco>"""
+
+
 @register("scene", "tabletop_pick")
 class TabletopPick(Scene):
     """Coloured cubes on a table; pick up the target cube and lift it."""
@@ -35,25 +59,7 @@ class TabletopPick(Scene):
             f'<geom type="box" size="{h} {h} {h}" rgba="{COLORS.get(c, "0.6 0.6 0.6 1")}" '
             f'mass="0.05" friction="1.5 0.01 0.001" condim="4"/></body>'
             for i, c in enumerate(self.cubes))
-        return f"""
-<mujoco model="tabletop_pick">
-  <visual><headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0 0 0"/>
-    <global offwidth="1280" offheight="960"/></visual>
-  <asset>
-    <texture type="skybox" builtin="gradient" rgb1="0.6 0.7 0.8" rgb2="0.2 0.25 0.3" width="256" height="1536"/>
-    <texture type="2d" name="wood" builtin="flat" rgb1="0.72 0.6 0.45" width="64" height="64"/>
-    <material name="table" texture="wood" reflectance="0.05"/>
-  </asset>
-  <worldbody>
-    <light pos="0.3 0 1.8" dir="0 0 -1" directional="true"/>
-    <geom name="table" type="plane" size="1.2 1.2 0.05" material="table"/>
-    <camera name="front" pos="1.45 0 0.95" xyaxes="0 1 0 -0.55 0 0.83" fovy="50"/>
-    <camera name="side" pos="0.5 -0.95 0.55" xyaxes="1 0 0 0 0.5 0.87" fovy="55"/>
-    <camera name="top" pos="0.5 0 1.3" xyaxes="0 -1 0 1 0 0" fovy="45"/>
-    {self._extra_xml()}
-    {cubes}
-  </worldbody>
-</mujoco>"""
+        return table_world(self._extra_xml() + cubes)
 
     def _extra_xml(self) -> str:
         """More world bodies (zones, plates) for task variants."""
@@ -87,4 +93,4 @@ class TabletopPick(Scene):
 
     def describe(self) -> str:
         return (f"A table with {len(self.cubes)} small cubes ({', '.join(self.cubes)}), "
-                f"each {self.half * 200:.0f} cm wide. The robot base is at the origin on the table.")
+                f"each {self.half * 200:.0f} cm wide.")

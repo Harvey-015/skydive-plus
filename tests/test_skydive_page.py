@@ -12,8 +12,8 @@ from test_ui import get, post, wait       # also skips this file when the robot 
 
 @pytest.fixture
 def page(tmp_path):
-    from skydive_plus.ui.server import SKYDIVE_PRESET, App, make_handler
-    app = App(None, SKYDIVE_PRESET + ["run.ui_fps=2", "run.ui_size=[320,240]", "recorder.video=false",
+    from skydive_plus.ui.server import App, make_handler, skydive_preset
+    app = App(None, skydive_preset(None) + ["run.ui_fps=2", "run.ui_size=[320,240]", "recorder.video=false",
                                       f"recorder.root={tmp_path}"])
     assert app.ready.wait(60) and app.session is not None, app.error
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))

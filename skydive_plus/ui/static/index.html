@@ -105,8 +105,9 @@
           <option value="1">1 cm</option><option value="2">2 cm</option>
           <option value="5" selected>5 cm</option><option value="10">10 cm</option>
         </select>
-        <span class="muted">先按“开始”。坐标：+X 远离底座，+Y 机器人左侧，+Z 向上</span>
+        <span class="muted">先按“开始”。坐标：+X 向前（单臂：远离底座；双臂：远离操作者），+Y 左侧，+Z 向上</span>
       </div>
+      <div class="row" id="arms" role="group" aria-label="which arm moves" hidden></div>
       <input id="reason" style="width:100%; margin-top:8px" maxlength="500" autocomplete="off"
              aria-label="reason for the next press: what you see and why you move this way"
              placeholder="理由（选填，随下一次按键发出）：看到什么、为什么动">
@@ -144,7 +145,8 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let S = {}, camsShown = "", lastLogKey = "";
+const ARM_NAMES = {left: "左手", right: "右手", both: "双手"};
+let S = {}, camsShown = "", lastLogKey = "", arm = "", armsShown = "";
 
 async function post(cmd, body = {}) {
   const r = await fetch("/api/" + cmd, {method: "POST", headers: {"Content-Type": "application/json"},
@@ -162,6 +164,29 @@ function renderCams(cams) {
   if (key === camsShown) return;
   camsShown = key;
   $("cams").innerHTML = cams.map(c => `<div class="cam"><figure><img id="cam-${esc(c)}" alt="camera ${esc(c)}"><figcaption>${esc(c)}</figcaption></figure></div>`).join("");
+}
+
+function setArm(name) {
+  arm = name;
+  document.querySelectorAll("#arms button").forEach(b => {
+    b.className = b.dataset.arm === name ? "primary" : "";
+    b.setAttribute("aria-pressed", b.dataset.arm === name);
+  });
+}
+
+function renderArms(names) {           // the choice of arm, only for robots with several
+  if (names.join() === armsShown) return;
+  armsShown = names.join();
+  $("arms").hidden = !names.length;
+  $("arms").replaceChildren(...(names.length ? [...names, "both"] : []).map(n => {
+    const b = document.createElement("button");
+    b.dataset.arm = n;
+    b.textContent = ARM_NAMES[n] || n;
+    b.setAttribute("aria-label", n === "both" ? "move both arms" : `move the ${n} arm`);
+    b.onclick = () => setArm(n);
+    return b;
+  }));
+  setArm(names[0] || "");
 }
 
 function renderLog(log) {
@@ -207,8 +232,10 @@ async function poll() {
   $("decisions").textContent = S.decisions ?? 0;
   $("task").textContent = S.task ?? "-";
   if (document.activeElement !== $("run-mode") && S.mode) $("run-mode").value = S.mode;
-  if (S.live && S.live.tcp_pos_m) $("live").textContent =
-      `t=${S.live.t}s  夹爪尖端 [m]: ${S.live.tcp_pos_m.join(", ")}  夹爪: ${S.live.gripper}`;
+  const arms = (S.live && S.live.arms) || {"": S.live || {}};
+  if (S.live) $("live").innerHTML = `t=${esc(S.live.t)}s` + Object.entries(arms).filter(([, a]) => a.tcp_pos_m).map(([n, a]) =>
+      `${n ? "<br>" + esc(ARM_NAMES[n] || n) : ""}  夹爪尖端 [m]: ${esc(a.tcp_pos_m.join(", "))}  夹爪: ${esc(a.gripper)}`).join("");
+  renderArms(S.live && S.live.arms ? Object.keys(arms) : []);
   renderCams(S.cameras || []);
   renderLog(S.log || []);
   const panelOn = S.panel && running;
@@ -235,7 +262,7 @@ $("reset").onclick = () => post("reset");
 $("send-raw").onclick = () => post("panel", {raw: $("raw").value});
 document.querySelectorAll("#pad button").forEach(b => b.onclick = () => {
   const step = parseFloat($("step").value), thought = $("reason").value;
-  const press = async (act) => { if (await post("panel", {...act, thought}) && $("reason").value === thought) $("reason").value = ""; };
+  const press = async (act) => { if (await post("panel", {...act, thought, arm}) && $("reason").value === thought) $("reason").value = ""; };
   if (b.dataset.move) press({move: b.dataset.move.split(",").map(v => +v * step)});
   else if (b.dataset.rot) press({rotate: +b.dataset.rot});
   else if (b.dataset.grip) press({gripper: b.dataset.grip, duration: 0.8});

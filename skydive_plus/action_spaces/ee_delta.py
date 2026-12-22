@@ -6,7 +6,7 @@ import numpy as np
 
 from ..core.registry import register
 from ..core.types import EEGoal
-from .base import ActionSpace, ParseError, extract_json
+from .base import ParseError, StepActions
 
 
 def _gripper(v):
@@ -25,25 +25,30 @@ def _gripper(v):
 
 
 @register("action_space", "ee_delta")
-class EEDelta(ActionSpace):
+class EEDelta(StepActions):
     """Small Cartesian moves of the gripper tip, Skydive-style: the model looks at the
     frame and nudges the tool, a chunk of a few steps at a time."""
 
     def __init__(self, unit: str = "cm", max_actions: int = 5, default_duration: float = 0.5):
         self.scale = {"m": 1.0, "cm": 0.01, "mm": 0.001}[unit]
         self.unit = unit
-        self.max_actions = max_actions
-        self.default_duration = default_duration
+        super().__init__(max_actions, default_duration)
+
+    def step_example(self):
+        return '"move": [dx, dy, dz], "rotate": dyaw, "gripper": "open"|"close"|"keep"'
+
+    def step_help(self):
+        return f"""- move: gripper-tip displacement in {self.unit}, robot base frame: +x forward (away from robot base),
+  +y to the robot's left, +z up. Use small steps (1-5 {self.unit} near objects, up to 10 in free space).
+- rotate: yaw change of the gripper around the vertical axis, in degrees (+ = counter-clockwise seen from above).
+- gripper: "close" to grasp, "open" to release, "keep" to leave it."""
 
     def instructions(self) -> str:
         return f"""Reply with ONE JSON object and nothing else:
 {{"thought": "<what you see and why you move this way, one or two short sentences>",
-  "actions": [{{"move": [dx, dy, dz], "rotate": dyaw, "gripper": "open"|"close"|"keep", "duration": seconds}}],
+  "actions": [{{{self.step_example()}, "duration": seconds}}],
   "done": false}}
-- move: gripper-tip displacement in {self.unit}, robot base frame: +x forward (away from robot base),
-  +y to the robot's left, +z up. Use small steps (1-5 {self.unit} near objects, up to 10 in free space).
-- rotate: yaw change of the gripper around the vertical axis, in degrees (+ = counter-clockwise seen from above).
-- gripper: "close" to grasp, "open" to release, "keep" to leave it.
+{self.step_help()}
 - duration: seconds to execute that step (0.2 - 2.0).
 - Give 1-{self.max_actions} actions; they run in order, then you will see a new frame.
 - Set "done": true only when the task is finished."""
@@ -65,22 +70,10 @@ class EEDelta(ActionSpace):
                         "duration": {"type": "number"}}}}},
         }
 
-    def parse(self, text, ref):
-        obj = extract_json(text)
-        acts = obj.get("actions", [])
-        if isinstance(acts, dict):
-            acts = [acts]
-        if not isinstance(acts, list):
-            raise ParseError("'actions' must be a list")
-        pos = np.asarray(ref["pos"], float).copy()
-        yaw = float(ref["yaw"])
-        goals = []
-        for a in acts[: self.max_actions]:
-            move = a.get("move", [0, 0, 0]) or [0, 0, 0]
-            if len(move) != 3:
-                raise ParseError("'move' needs 3 numbers")
-            pos = pos + np.asarray(move, float) * self.scale
-            yaw = yaw + math.radians(float(a.get("rotate", 0) or 0))
-            goals.append(EEGoal(pos=pos.copy(), yaw=yaw, gripper=_gripper(a.get("gripper")),
-                                duration=float(a.get("duration", self.default_duration))))
-        return goals, bool(obj.get("done", False)), str(obj.get("thought", ""))
+    def step_goal(self, step, ref, duration):
+        move = step.get("move", [0, 0, 0]) or [0, 0, 0]
+        if len(move) != 3:
+            raise ParseError("'move' needs 3 numbers")
+        return EEGoal(pos=np.asarray(ref["pos"], float) + np.asarray(move, float) * self.scale,
+                      yaw=float(ref["yaw"]) + math.radians(float(step.get("rotate", 0) or 0)),
+                      gripper=_gripper(step.get("gripper")), duration=duration)

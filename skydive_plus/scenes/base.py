@@ -18,6 +18,9 @@ class Scene(ABC):
     @abstractmethod
     def success(self, sim) -> bool: ...
 
+    def update(self, sim) -> None:
+        """Called after every control step, for tasks where it matters how the goal is reached."""
+
     def privileged(self, sim) -> dict:
         """Ground-truth state for scripted policies / metrics. Never shown to LLMs."""
         return {}

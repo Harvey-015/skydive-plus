@@ -25,6 +25,15 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+def read_file(path: str | Path) -> dict[str, Any]:
+    """A run config as written; with ``base: other.yaml`` it only holds what differs from
+    that file (looked up next to it)."""
+    path = Path(path)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    base = cfg.pop("base", None)
+    return _merge(read_file(path.parent / base), cfg) if base else cfg
+
+
 def load_group(group: str, name: str, config_dir: Path = CONFIG_DIR) -> dict:
     path = config_dir / group / f"{name}.yaml"
     if not path.exists():
@@ -36,7 +45,7 @@ def load_group(group: str, name: str, config_dir: Path = CONFIG_DIR) -> dict:
 def load_config(path: str | Path | None = None, overrides: list[str] | None = None,
                 config_dir: Path = CONFIG_DIR) -> dict[str, Any]:
     path = Path(path) if path else config_dir / "default.yaml"
-    cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    cfg = read_file(path)
     # `defaults: {model: scripted, arm: franka}` -> load each group file
     for group, name in (cfg.pop("defaults", None) or {}).items():
         cfg[group] = _merge(load_group(group, name, config_dir), cfg.get(group) or {})

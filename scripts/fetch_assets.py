@@ -4,8 +4,9 @@ Each model keeps its own licence, saved next to it as LICENSE:
     franka_emika_panda     Apache-2.0
     universal_robots_ur5e  BSD-3-Clause
     agilex_piper           MIT
+    aloha                  BSD-3-Clause
 
-    python scripts/fetch_assets.py            # franka, ur5e, piper
+    python scripts/fetch_assets.py            # all of them
     python scripts/fetch_assets.py agilex_piper
 """
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 
 REPO = "google-deepmind/mujoco_menagerie"
 COMMIT = "c78175e250ba36b0c131b8886bdce64eb77bb22a"   # pinned for reproducibility
-DEFAULT = ["franka_emika_panda", "universal_robots_ur5e", "agilex_piper"]
+DEFAULT = ["franka_emika_panda", "universal_robots_ur5e", "agilex_piper", "aloha"]
 DEST = Path(__file__).resolve().parents[1] / "assets" / "menagerie"
 
 

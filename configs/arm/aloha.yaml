@@ -1,0 +1,27 @@
+# ALOHA 2: two ViperX 300 arms that face each other across the table. The model stands so that
+# the usual directions hold: +x away from the operator, +y to the left, table centre (0.5, 0).
+type: multi
+description: >-
+  ALOHA 2, two 6-DoF ViperX 300 arms (left, right) facing each other across the table
+placement: >-
+  The left arm's base is at (0.48, 0.47) and the right arm's base at (0.48, -0.47) on the table.
+  +x points away from the operator, +y towards the left arm, -y towards the right arm. Each arm
+  reaches its own side and about 6 cm past the middle (y = 0).
+common:
+  mjcf: menagerie/aloha/aloha.xml
+  root_body: "{arm}/base_link"
+  joints: ["{arm}/waist", "{arm}/shoulder", "{arm}/elbow", "{arm}/forearm_roll", "{arm}/wrist_angle", "{arm}/wrist_rotate"]
+  actuators: ["{arm}/waist", "{arm}/shoulder", "{arm}/elbow", "{arm}/forearm_roll", "{arm}/wrist_angle", "{arm}/wrist_rotate"]
+  flange_body: "{arm}/gripper_link"
+  base_pos: [0.5, 0, 0]            # the model file already sets the arms 47 cm left and right of this
+  base_quat: [0.7071068, 0, 0, -0.7071068]
+  home_q: [0, -0.6, 0.75, 0, 1.4208, 0]     # tool straight down
+  # The joints are heavily damped; servo_delay is damping / gain (kp) of each one in the model.
+  controller_hints:
+    servo_delay: [0.134, 0.075, 0.081, 0.087, 0.170, 0.115]
+    pos_gain: 0.3
+    rot_gain: 0.3
+    max_lead: 0.4
+arms:
+  left: {reach_low: [0.25, -0.06, 0.005], reach_high: [0.72, 0.33, 0.30]}
+  right: {reach_low: [0.25, -0.33, 0.005], reach_high: [0.72, 0.06, 0.30]}
