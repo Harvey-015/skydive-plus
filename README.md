@@ -9,6 +9,7 @@ Franka、UR5e、PiPER 用同一套代码在 MuJoCo 中抓起方块；另有放�
 - 真实大模型：GPT、Claude、Qwen、Ollama 的适配器只对本地假服务器测过，从未调用真实模型。
 - Windows：安装、仿真、`--viewer` 窗口和界面流畅度都没有试过。
 - 真实摄像头：只用视频文件代替测过。
+- Skydive：专用页面只用浏览器自动化、看截图操作的方式测过，没有用真的 Skydive 操作过。
 - PiPER 真机：驱动只对软件模拟测过，从未连过机械臂。请先不要用它控制真机。
 - PiPER 在仿真里只跑过近处方块的抓取，其他任务的方块超出它的工作范围。
 
@@ -31,6 +32,17 @@ skydive run scene=tabletop_stack # 其他任务：tabletop_place / tabletop_sort
 skydive bench --episodes 5       # 模型 × 任务成功率对比表
 skydive ui model=panel           # 浏览器打开 http://127.0.0.1:8000 ，用按钮控制
 ```
+
+### 用 Skydive 控制机械臂
+Skydive 没有 API，它看屏幕、用鼠标和键盘操作。所以平台给它准备了一个专用网页：
+
+1. 运行 `skydive ui --skydive`，浏览器会打开 http://127.0.0.1:8000/skydive 。
+2. 把浏览器窗口最大化，点“给 Skydive 的说明”，复制里面的文字。
+3. 在 ChatGPT 桌面版里打开 Skydive，把文字发给它。
+
+页面一屏放下三个实时画面（前、侧、夹爪）、大按钮、快捷键和命令框（如 `x+3 y-2 ; z-5 ; close`）。仿真一直运行，操作排队执行，HALT 立即停下。人也可以直接用这个页面。Skydive 实际操作还没有人试过。
+
+其他任务或机械臂照常加在后面，如 `skydive ui --skydive scene=tabletop_stack`。
 
 没有图形界面的 Linux 先设 `MUJOCO_GL=egl`（有 GPU 驱动）或 `MUJOCO_GL=osmesa`（装 `libosmesa6`）。
 

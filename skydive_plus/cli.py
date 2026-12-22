@@ -7,6 +7,7 @@
   skydive eval --episodes 10 model=qwen      # success rate over several seeds
   skydive export runs/* --out exports/sft.jsonl
   skydive ui model=panel                     # Web UI on http://127.0.0.1:8000
+  skydive ui --skydive                       # page for ChatGPT Skydive to operate the arm
   skydive bench --models scripted,claude --scenes tabletop_pick,tabletop_stack
                                              # success-rate table: models x tasks
 """
@@ -48,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     ui.add_argument("--host", default="127.0.0.1",
                     help="127.0.0.1 = this computer only; the UI has no login, so be careful with 0.0.0.0")
     ui.add_argument("--port", type=int, default=8000)
+    ui.add_argument("--skydive", action="store_true",
+                    help="open the one-screen page that ChatGPT Skydive (or a person) can operate")
+    ui.add_argument("--no-browser", action="store_true", help="with --skydive: only print the address")
     ex = sub.add_parser("export", help="turn recorded runs into a training set")
     ex.add_argument("runs", nargs="+")
     ex.add_argument("--out", default="exports/sft.jsonl")
@@ -68,8 +72,12 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "bench":
         return _bench(a)
     elif a.cmd == "ui":
-        from .ui.server import serve
-        serve(a.config, a.overrides, a.host, a.port)
+        from .ui.server import SKYDIVE_PRESET, serve
+        if a.skydive:
+            serve(a.config, SKYDIVE_PRESET + a.overrides, a.host, a.port, page="skydive",
+                  open_browser=not a.no_browser)
+        else:
+            serve(a.config, a.overrides, a.host, a.port)
     elif a.cmd == "export":
         from .core.registry import build
         exporter = build("finetune", {"type": a.format, "only_success": not a.all})

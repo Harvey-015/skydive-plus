@@ -44,11 +44,13 @@ class MujocoBackend(SimBackend):
             ee_root = ee_spec.body(end_effector.root_body)
             ee_root.add_site(name="tcp", pos=end_effector.tcp_pos, size=[0.005] * 3,
                              rgba=[1, 0, 0, 0.5], group=4)
+            self._add_gripper_camera(ee_root, "gripper", end_effector.tcp_pos)
             site.attach_body(ee_root, "ee/", "")
         else:
             # integrated gripper (e.g. PiPER) or bare flange: TCP lives on an arm body
             body = arm_spec.body(end_effector.tcp_body or arm.flange_body)
             body.add_site(name="ee/tcp", pos=end_effector.tcp_pos, size=[0.005] * 3, group=4)
+            self._add_gripper_camera(body, "ee/gripper", end_effector.tcp_pos)
         self._ee_prefix = "arm/ee/" if end_effector.mjcf else "arm/"
         frame = world.worldbody.add_frame(pos=arm.base_pos, quat=arm.base_quat)
         frame.attach_body(arm_spec.body(arm.root_body), "arm/", "")
@@ -69,7 +71,20 @@ class MujocoBackend(SimBackend):
         lo, hi = m.jnt_range[self._jnt].T
         self._lo, self._hi = lo.copy(), hi.copy()
         self._grip = 0.0
-        self.camera_names = [m.camera(i).name for i in range(m.ncam)]
+        self.camera_names = [m.camera(i).name.replace("arm/ee/gripper", "gripper") for i in range(m.ncam)]
+
+    @staticmethod
+    def _add_gripper_camera(body, name: str, tcp) -> None:
+        """A camera that rides on the tool, beside the fingers, and looks at their tips."""
+        offset = np.array([0.12, 0.0, -0.12])            # from the tips, in the tool frame
+        back = offset / np.linalg.norm(offset)           # cameras look along their -z axis
+        right = np.array([0.0, 1.0, 0.0])                # the fingers open left-right in the picture
+        quat = np.zeros(4)
+        mujoco.mju_mat2Quat(quat, np.column_stack([right, np.cross(back, right), back]).ravel())
+        body.add_camera(name=name, pos=np.asarray(tcp) + offset, quat=quat, fovy=65)
+
+    def _camera(self, name: str) -> str:
+        return "arm/ee/gripper" if name == "gripper" else name
 
     def reset(self, seed: int | None = None) -> None:
         mujoco.mj_resetData(self.model, self.data)
@@ -126,8 +141,16 @@ class MujocoBackend(SimBackend):
         if key not in self._renderers:
             self._renderers[key] = mujoco.Renderer(self.model, height, width)
         r = self._renderers[key]
-        r.update_scene(self.data, camera)
+        r.update_scene(self.data, self._camera(camera))
         return r.render().copy()
+
+    def project(self, camera, point, aspect):
+        cam = self.model.camera(self._camera(camera)).id
+        x, y, z = self.data.cam_xmat[cam].reshape(3, 3).T @ (np.asarray(point) - self.data.cam_xpos[cam])
+        if z >= -1e-6:                       # cameras look along their -z axis
+            return None
+        half = np.tan(np.radians(self.model.cam_fovy[cam]) / 2)
+        return float(0.5 + x / -z / (2 * half * aspect)), float(0.5 - y / -z / (2 * half))
 
     def body_pos(self, name: str):
         return self.data.body(name).xpos.copy()

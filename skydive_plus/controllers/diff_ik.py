@@ -75,6 +75,9 @@ class DiffIK(Controller):
         if goal.gripper is not None:
             sim.set_gripper(goal.gripper)
 
+    def hold(self, sim):
+        self.set_goal(EEGoal(pos=self.pos.copy(), yaw=self.yaw, duration=0.0), sim)
+
     def busy(self):
         return self._goal is not None and self._t < self._goal.duration
 

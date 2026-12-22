@@ -25,6 +25,7 @@ python scripts/fetch_assets.py
 | `skydive run scene=tabletop_sort` | 脚本基线把红、蓝方块分别放进同色区域（其他任务：`tabletop_place`、`tabletop_stack`、`tabletop_push`） |
 | `skydive bench --episodes 5 recorder.video=false` | 打印模型 × 任务成功率表（默认只有脚本基线、5 个任务），并写入 `runs/bench_*.md` |
 | `skydive ui model=panel perception=webcam` | 界面多出 `webcam` 画面（USB 摄像头 0）；换成视频文件：加 `perception.device=路径` |
+| `skydive ui --skydive` | 浏览器打开 `/skydive`；按 START 后按钮、快捷键和命令框都能移动机械臂，HALT 立即停下，抓起红色方块后显示 SUCCESS |
 | `skydive ui model=panel` | 打开 http://127.0.0.1:8000 ，能看到前、侧相机画面；按“开始”后面板按钮可用，可以只靠按钮抓起红色方块 |
 | `gitleaks git . --redact` | 输出 `no leaks found`（需要单独安装 gitleaks；CI 中用 Docker 镜像运行） |
 
@@ -42,6 +43,8 @@ python scripts/fetch_assets.py
 里程碑 5 加入（`tests/test_model_adapters.py`）：三种模型适配器对本地假服务器的请求内容和返回处理；经 HTTP 模型的闭环控制。不调用任何付费 API。
 
 里程碑 8 加入：`tests/test_piper_real.py`（软件模拟驱动：未授权时拒绝真机驱动、末端移动传到驱动、指令限速、关节范围裁剪）、`tests/test_finetune_export.py`；抓取测试检查两根手指各有力读数且抓取时能感到接触。
+
+Skydive 操控页（`tests/test_commands.py`、`tests/test_skydive_page.py`）：短命令解析和报错、只用短命令抓起方块、HALT 停住并清空排队、辅助线与渲染画面对得上、夹爪相机能看到指尖下的方块。没有用真的 Skydive 测过。
 
 没有 GPU 的机器（如 CI、云容器）画面用 CPU 渲染，界面刷新会明显拖慢仿真；测试里把界面刷新率降到 2 帧/秒。
 

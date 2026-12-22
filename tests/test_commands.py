@@ -1,0 +1,37 @@
+import pytest
+
+from skydive_plus.ui.commands import HALT, parse_command
+
+
+def moves(text):
+    return [(a["move"], a["rotate"], a["gripper"]) for r in parse_command(text) for a in r["actions"]]
+
+
+def test_several_moves_in_one_line():
+    assert moves("x+3 y-2 ; z-5 ; close ; z+10") == [
+        ([3, -2, 0], 0, "keep"), ([0, 0, -5], 0, "keep"), ([0, 0, 0], 0, "close"), ([0, 0, 10], 0, "keep")]
+
+
+def test_words_and_gripper_order():
+    assert moves("Forward 2 left 3cm then turn right 15, open") == [
+        ([2, 3, 0], 0, "keep"), ([0, 0, 0], -15, "keep"), ([0, 0, 0], 0, "open")]
+    assert [m[2] for m in moves("z-5 close z+5")] == ["keep", "close", "keep"]
+
+
+def test_long_moves_are_split_and_chunked():
+    replies = parse_command("z-25; x-30")
+    assert [len(r["actions"]) for r in replies] == [5, 1]
+    acts = [a for r in replies for a in r["actions"]]
+    assert sum(a["move"][2] for a in acts) == pytest.approx(-25, abs=0.01)
+    assert max(abs(v) for a in acts for v in a["move"]) <= 10
+
+
+def test_stop_and_done():
+    out = parse_command("z-5; stop; done")
+    assert out[0]["actions"] and out[1] is HALT and out[2] == {"thought": "command", "actions": [], "done": True}
+
+
+@pytest.mark.parametrize("bad", ["", "  ; ", "fly", "x", "x+3 banana", "up", "z-500", "closed", "x+1.2.3"])
+def test_nothing_runs_when_part_is_not_understood(bad):
+    with pytest.raises(ValueError):
+        parse_command(bad)

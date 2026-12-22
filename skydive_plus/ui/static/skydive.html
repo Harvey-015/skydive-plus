@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot arm control</title>
+<style>
+  :root { --bg:#eef0f4; --card:#fff; --ink:#151a26; --muted:#566074; --line:#c9cfdb;
+          --x:#c62828; --y:#1b7f3b; --z:#1f4fd1; --accent:#2457d6; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; display:flex; flex-direction:column; gap:8px; padding:8px; overflow:hidden;
+         background:var(--bg); color:var(--ink);
+         font:16px/1.3 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  #bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  #state { font-weight:700; padding:6px 14px; border-radius:8px; background:#dfe3ea; }
+  #state.run { background:#d3f0dd; color:#14632d; }
+  #state.ok { background:#14803a; color:#fff; }
+  #state.bad { background:#fbdcd9; color:#a3211a; }
+  #task { flex:1 1 300px; font-weight:600; }
+  #cams { flex:1 1 0; min-height:0; display:flex; gap:8px; justify-content:center; align-items:center; container-type:size; }
+  .cam { position:relative; aspect-ratio:4/3; width:min((100cqw - 8px * (var(--n) - 1)) / var(--n), 100cqh * 4 / 3); background:#222; border-radius:8px; overflow:hidden; }
+  .cam img, .cam svg { position:absolute; inset:0; width:100%; height:100%; }
+  .cam b { position:absolute; left:8px; top:6px; background:#000a; color:#fff; padding:2px 9px; border-radius:6px; }
+  #info { display:flex; gap:20px; flex-wrap:wrap; align-items:center; background:var(--card); border-radius:8px; padding:6px 14px;
+          font:600 18px ui-monospace,Consolas,monospace; min-height:38px; }
+  #info .x { color:var(--x); } #info .y { color:var(--y); } #info .z { color:var(--z); }
+  #msg { color:#a3211a; font:600 15px system-ui,sans-serif; }
+  #controls { display:grid; grid-template-columns:repeat(9, minmax(0,1fr)); gap:8px; }
+  button { font:inherit; font-weight:700; border:2px solid var(--line); background:var(--card); color:var(--ink); border-radius:10px;
+           min-height:58px; cursor:pointer; padding:4px 6px; }
+  button small { display:block; font-weight:500; color:var(--muted); }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:active:not(:disabled) { background:#dbe5ff; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.x { border-color:var(--x); color:var(--x); } button.y { border-color:var(--y); color:var(--y); }
+  button.z { border-color:var(--z); color:var(--z); }
+  button.halt { background:#c62828; border-color:#c62828; color:#fff; } button.halt small { color:#fff; }
+  button.go { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:#fff; }
+  button[aria-pressed=true] small { color:#fff; }
+  #bar button { min-height:40px; padding:4px 14px; }
+  #line { display:flex; gap:8px; align-items:center; }
+  #cmd { flex:1; font:600 18px ui-monospace,Consolas,monospace; padding:9px 12px; border:2px solid var(--line); border-radius:10px; }
+  #line button { min-height:46px; padding:4px 18px; }
+  dialog { max-width:760px; border:1px solid var(--line); border-radius:12px; }
+  dialog textarea { width:100%; height:300px; font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="start" class="go" aria-label="start">▶ START</button>
+  <button id="new" aria-label="start with a new layout">New layout</button>
+  <button id="end" aria-label="end the run">End run</button>
+  <span id="state">connecting…</span>
+  <span>TASK: <span id="task">-</span></span>
+  <button id="help" aria-label="instructions for Skydive">给 Skydive 的说明</button>
+</div>
+
+<div id="cams"></div>
+
+<div id="info">
+  <span>gripper tip:</span>
+  <span class="x">x=<span id="px">-</span></span><span class="y">y=<span id="py">-</span></span><span class="z">z=<span id="pz">-</span> cm</span>
+  <span>gripper: <span id="grip">-</span></span>
+  <span>touching: <span id="touch">-</span></span>
+  <span>moves left: <span id="pending">0</span></span>
+  <span id="msg" role="status"></span>
+</div>
+
+<div id="controls">
+  <button data-turn="1" aria-label="turn left">⟲ TURN<small>15° · Q</small></button>
+  <button class="x" data-axis="x" data-sign="1" aria-label="forward +X">+X FORWARD<small>W</small></button>
+  <button data-turn="-1" aria-label="turn right">⟳ TURN<small>15° · E</small></button>
+  <button class="z" data-axis="z" data-sign="1" aria-label="up +Z">+Z UP<small>R</small></button>
+  <button data-cmd="open" aria-label="open gripper">OPEN<small>gripper · O</small></button>
+  <button data-step="1" aria-label="step 1 cm">1 cm<small>step · 1</small></button>
+  <button data-step="2" aria-label="step 2 cm">2 cm<small>step · 2</small></button>
+  <button class="halt" data-cmd="stop" aria-label="halt" style="grid-row:span 2">HALT<small>stop moving now · Space</small></button>
+  <button data-cmd="done" aria-label="task done" style="grid-row:span 2">TASK DONE<small>完成</small></button>
+  <button class="y" data-axis="y" data-sign="1" aria-label="left +Y">+Y LEFT<small>A</small></button>
+  <button class="x" data-axis="x" data-sign="-1" aria-label="back -X">−X BACK<small>S</small></button>
+  <button class="y" data-axis="y" data-sign="-1" aria-label="right -Y">−Y RIGHT<small>D</small></button>
+  <button class="z" data-axis="z" data-sign="-1" aria-label="down -Z">−Z DOWN<small>F</small></button>
+  <button data-cmd="close" aria-label="close gripper">CLOSE<small>gripper · C</small></button>
+  <button data-step="5" aria-label="step 5 cm">5 cm<small>step · 3</small></button>
+  <button data-step="10" aria-label="step 10 cm">10 cm<small>step · 4</small></button>
+</div>
+
+<form id="line">
+  <input id="cmd" aria-label="command" autocomplete="off" spellcheck="false"
+         placeholder="or type several moves and press Enter:  x+3 y-2 ; z-5 ; close ; z+10">
+  <button aria-label="send command">SEND</button>
+</form>
+
+<dialog id="dlg">
+  <p>把下面的文字发给 Skydive，再让它操作这个页面（任务已填好，可以改）：</p>
+  <textarea id="prompt" readonly></textarea>
+  <p><button id="copy">复制</button> <button id="close-dlg">关闭</button></p>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const COLORS = ["#ff5252", "#3ddc6d", "#6ea0ff"];
+let L = {}, step = 5, camsShown = "", msgUntil = 0, repeatSent = false;
+
+function say(text) { $("msg").textContent = text; msgUntil = Date.now() + 5000; }
+
+async function post(cmd, body = {}) {
+  try {
+    const r = await fetch("/api/" + cmd, {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(body)});
+    if (r.ok) return true;
+    say((await r.json().catch(() => ({}))).error || "error " + r.status);
+  } catch { say("no connection to the program"); }
+  return false;
+}
+const send = (text) => post("command", {text});
+
+function setStep(n) {
+  step = n;
+  document.querySelectorAll("[data-step]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.step === n));
+}
+
+function press(b) {
+  if (b.disabled) return;
+  const d = b.dataset;
+  if (d.axis) send(`${d.axis}${d.sign > 0 ? "+" : "-"}${step}`);
+  else if (d.turn) send(`r${d.turn > 0 ? "+" : "-"}15`);
+  else if (d.cmd) send(d.cmd);
+  else if (d.step) setStep(+d.step);
+}
+document.querySelectorAll("#controls button").forEach(b => b.onclick = () => { press(b); b.blur(); });
+
+const KEYS = {w: "forward +X", s: "back -X", a: "left +Y", d: "right -Y", r: "up +Z", f: "down -Z", q: "turn left",
+              e: "turn right", o: "open gripper", c: "close gripper", " ": "halt", 1: "step 1 cm", 2: "step 2 cm",
+              3: "step 5 cm", 4: "step 10 cm"};
+document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target === $("cmd") || $("dlg").open) return;
+  const label = KEYS[ev.key.toLowerCase()];
+  if (!label) return;
+  ev.preventDefault();
+  // a held key keeps the arm going without piling up moves that would run on after release
+  if (ev.repeat && (repeatSent || (L.pending || 0) > 1)) return;
+  repeatSent = true;                 // until the next poll has counted it
+  press(document.querySelector(`#controls [aria-label="${label}"]`));
+});
+
+$("line").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const text = $("cmd").value;
+  if (text.trim() && await send(text)) $("cmd").value = "";
+};
+$("start").onclick = () => post("start");
+$("new").onclick = () => post("start", {seed: Math.floor(Math.random() * 1e6)});
+$("end").onclick = () => post("stop");
+
+function arrow(x1, y1, x2, y2, color, label) {
+  const a = Math.atan2(y2 - y1, x2 - x1), h = 11;
+  const p = (t) => `${x2 - h * Math.cos(a + t)},${y2 - h * Math.sin(a + t)}`;
+  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="4"/>
+    <polygon points="${x2},${y2} ${p(0.5)} ${p(-0.5)}" fill="${color}"/>
+    <text x="${x2 + 13 * Math.cos(a)}" y="${y2 + 13 * Math.sin(a) + 6}" fill="${color}" font-size="18" font-weight="700"
+      text-anchor="middle" paint-order="stroke" stroke="#000" stroke-width="3">${label}</text>`;
+}
+
+function guides(g) {
+  const W = 640, H = 480, px = ([u, v]) => [u * W, v * H];
+  const [tx, ty] = px(g.tip), [mid, x1, x2, y1, y2] = g.cross.map(px);
+  const line = (a, b, more = "") => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#ff00c8" stroke-width="2.5" ${more}/>`;
+  let out = line([tx, ty], mid, 'stroke-dasharray="6 5"') + line(x1, x2) + line(y1, y2);
+  const v = g.axes.map(px), longest = Math.max(...v.map(([x, y]) => Math.hypot(x, y)));
+  v.forEach(([x, y], i) => {          // an axis pointing at the camera cannot be shown
+    const n = Math.hypot(x, y);
+    if (n > 0.2 * longest) out += arrow(75, H - 75, 75 + x / n * 42, H - 75 + y / n * 42, COLORS[i], "+" + "XYZ"[i]);
+  });
+  return out;
+}
+
+function showCams(cams) {
+  if (cams.join() === camsShown) return;
+  camsShown = cams.join();
+  $("cams").style.setProperty("--n", cams.length || 1);
+  $("cams").replaceChildren(...cams.map(c => {
+    const box = document.createElement("div"), img = new Image(), name = document.createElement("b");
+    box.className = "cam";
+    box.innerHTML = '<svg viewBox="0 0 640 480" preserveAspectRatio="none"></svg>';
+    box.dataset.cam = img.alt = name.textContent = c;
+    box.prepend(img);
+    box.append(name);
+    // the next frame is asked for as soon as the last one is shown
+    const next = (ms) => setTimeout(() => { if (box.isConnected) img.src = `/frame/${encodeURIComponent(c)}.jpg?t=${Date.now()}`; }, ms);
+    img.onload = () => next(40);
+    img.onerror = () => next(500);
+    setTimeout(next, 0, 0);
+    return box;
+  }));
+}
+
+function render() {
+  const s = L.summary, live = L.live || {}, p = live.tcp_pos_m;
+  const [text, cls] = L.error ? ["ERROR: " + L.error, "bad"]
+    : L.running ? [L.pending ? "MOVING" : "READY", "run"]
+    : s ? (s.success ? ["SUCCESS", "ok"] : [`ENDED (${s.reason})`, "bad"]) : ["press START", ""];
+  $("state").textContent = text; $("state").className = cls;
+  $("task").textContent = L.task || "-";
+  if (p) ["px", "py", "pz"].forEach((id, i) => $(id).textContent = (p[i] * 100).toFixed(1));
+  $("grip").textContent = live.gripper || "-";
+  $("touch").textContent = live.touching === undefined ? "-" : live.touching ? "YES" : "no";
+  $("pending").textContent = L.pending ?? 0;
+  if (Date.now() > msgUntil) $("msg").textContent = (L.notes || []).join("; ");
+  showCams(L.cameras || []);
+  for (const box of document.querySelectorAll(".cam")) {
+    const g = (live.guides || {})[box.dataset.cam];
+    box.querySelector("svg").innerHTML = g ? guides(g) : "";
+  }
+  const on = L.running && L.panel;
+  document.querySelectorAll("#controls button:not([data-step])").forEach(b => b.disabled = !on);
+  $("start").disabled = $("new").disabled = L.running; $("end").disabled = !L.running;
+}
+
+async function poll() {
+  repeatSent = false;
+  try { L = await (await fetch("/api/live")).json(); }
+  catch { L = {...L, error: "no connection to the program", running: false}; }
+  render();
+  setTimeout(poll, 80);
+}
+
+$("help").onclick = () => {
+  $("prompt").value = `Operate the robot arm on the web page "Robot arm control" that is open in my browser. Stay on that page.
+
+Task: ${L.task || ""}
+
+How it works:
+- Press START if the state is not READY or MOVING. The robot moves for real time; the cameras are live.
+- Each button press moves the gripper by the chosen step. Presses queue up and run in order; "moves left" shows how many remain. HALT stops at once and clears the queue.
+- The arrows in the lower left of each camera picture show where +X, +Y and +Z point in that picture. The pink cross lies on the table directly below the gripper; each of its arms is 5 cm long, so use it to judge distances.
+- Keyboard: W/S = +X/-X, A/D = +Y/-Y, R/F = up/down, Q/E = turn, O/C = open/close, Space = HALT, 1-4 = step size.
+- Or type several moves in the command box and press Enter, for example: x+3 y-2 ; z-5 ; close ; z+10   (cm; r+15 turns 15 degrees)
+
+Tips:
+- First bring the center of the pink cross under the object, comparing the front and side cameras (the arm may hide it from the top camera). Turn the gripper so its fingers are parallel to two sides of the object. Then go down; a cube is grasped with the tip at about z=2 cm.
+- Use 5 or 10 cm steps far away and 1 or 2 cm steps close to the object. Look again before going down.
+- After CLOSE, "touching: YES" means the fingers press on something (an object, or the table if you are too low). If it says no, open, go up and try again.
+- The run ends by itself with SUCCESS. If the state never changes although the task is finished, press TASK DONE.`;
+  $("dlg").showModal();
+};
+$("copy").onclick = async () => {
+  $("prompt").select();
+  try { await navigator.clipboard.writeText($("prompt").value); } catch { document.execCommand("copy"); }
+  $("copy").textContent = "已复制";
+};
+$("close-dlg").onclick = () => $("dlg").close();
+
+setStep(5);
+poll();
+</script>
+</body>
+</html>

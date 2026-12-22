@@ -26,4 +26,4 @@
 ## 待确认
 - 远程 SSH 服务器能否转发端口、能否长期运行服务、显卡与显存（接入远程模型时再定）。
 - 第一个测试的 API 模型（有 Key 后再定）。
-- Skydive 接入：Skydive 没有开放 API，目前只在 Mac 版 ChatGPT 中可用。
+- Skydive 接入：专用操控页已做（2026-12-22 要求），实际效果待用 Skydive 试过后确认。Skydive 没有开放 API，在 Mac 和 Windows 版 ChatGPT 桌面应用中可用。

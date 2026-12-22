@@ -6,6 +6,7 @@ thread-safe commands (stop, new instruction, a panel press).
 
     skydive ui                       # http://127.0.0.1:8000
     skydive ui model=panel           # you / Skydive / Claude computer use press the buttons
+    skydive ui --skydive             # one-screen page made for Skydive: /skydive
 """
 from __future__ import annotations
 
@@ -24,8 +25,14 @@ import yaml
 
 from ..core.config import CONFIG_DIR, load_config
 from ..core.session import Session
+from .commands import HALT, parse_command
 
 STATIC = Path(__file__).parent / "static"
+
+# `skydive ui --skydive`: the arm keeps moving while the operator looks and presses, and the
+# run lasts until it is done or stopped
+SKYDIVE_PRESET = ["model=panel", "run.mode=realtime", "run.max_time=1800", "run.max_decisions=100000",
+                  "run.ui_cameras=[front, side, gripper]", "run.ui_size=[640, 480]"]
 
 # groups that can be switched from the page
 SWITCHABLE = ["model", "arm", "end_effector", "scene", "perception", "action_space",
@@ -132,6 +139,17 @@ class App:
         )
         return out
 
+    def live(self) -> dict:
+        """The small part of the state that the /skydive page asks for many times a second."""
+        s = self.session
+        out: dict[str, Any] = {"error": self.error, "running": self.busy.is_set(), "summary": None}
+        if self.summary:
+            out["summary"] = {k: self.summary[k] for k in ("reason", "success")}
+        if s:
+            out.update(task=s.task, cameras=list(s.ui_cameras), live=s.live, pending=s.pending() if out["running"] else 0,
+                       notes=s.notes, panel=hasattr(s.model, "submit"))
+        return out
+
     def options(self) -> dict:
         return {g: sorted(p.stem for p in (CONFIG_DIR / g).glob("*.yaml")) for g in SWITCHABLE}
 
@@ -146,11 +164,25 @@ class App:
                 return 409, {"error": "no session"}
             s.set_task(str(body.get("text", "")))
             return 200, {"ok": True, "task": s.task}
-        if cmd == "panel":
+        if cmd in ("panel", "command"):
             if not s or not hasattr(s.model, "submit"):
                 return 409, {"error": "the panel works when the model is 'panel' (human)"}
             if not self.busy.is_set():
                 return 409, {"error": "press Start first"}
+        if cmd == "command":
+            if s.cfg["action_space"].get("type") != "ee_delta":
+                return 409, {"error": "commands need action_space=ee_delta"}
+            try:
+                replies = parse_command(str(body.get("text", "")))
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            for r in replies:
+                if r is HALT:
+                    s.halt()
+                else:
+                    s.model.submit(json.dumps(r))
+            return 200, {"ok": True}
+        if cmd == "panel":
             reply = body.get("raw")
             if reply is None:
                 act = {"move": body.get("move", [0, 0, 0]), "rotate": body.get("rotate", 0),
@@ -248,6 +280,10 @@ def make_handler(app: App, bind_host: str = "127.0.0.1"):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif path == "/skydive":
+                self._send(200, (STATIC / "skydive.html").read_bytes(), "text/html; charset=utf-8")
+            elif path == "/api/live":
+                self._json(200, app.live())
             elif path == "/api/state":
                 self._json(200, app.state())
             elif path == "/api/options":
@@ -280,10 +316,16 @@ def make_handler(app: App, bind_host: str = "127.0.0.1"):
     return Handler
 
 
-def serve(config: str | None, overrides: list[str], host: str = "127.0.0.1", port: int = 8000):
+def serve(config: str | None, overrides: list[str], host: str = "127.0.0.1", port: int = 8000,
+          page: str = "", open_browser: bool = False):
     app = App(config, overrides)
     httpd = ThreadingHTTPServer((host, port), make_handler(app, host))
-    print(f"skydive UI on http://{host}:{httpd.server_address[1]}  (Ctrl+C to quit)")
+    port = httpd.server_address[1]
+    print(f"skydive UI on http://{host}:{port}/{page}  (Ctrl+C to quit)")
+    if open_browser:
+        import webbrowser
+        shown = "127.0.0.1" if host == "0.0.0.0" else host
+        threading.Timer(0.5, webbrowser.open, [f"http://{shown}:{port}/{page}"]).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

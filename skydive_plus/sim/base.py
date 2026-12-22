@@ -57,6 +57,11 @@ class SimBackend(ABC):
     @abstractmethod
     def render(self, camera: str, width: int, height: int) -> np.ndarray: ...
 
+    def project(self, camera: str, point, aspect: float) -> tuple[float, float] | None:
+        """Where a world point appears in a camera image, as fractions of its width and
+        height from the top left; None if unknown or behind the camera."""
+        return None
+
     @abstractmethod
     def body_pos(self, name: str) -> np.ndarray: ...
 

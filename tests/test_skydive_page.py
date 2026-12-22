@@ -1,0 +1,96 @@
+"""The /skydive page's server side: commands move the arm, halt stops it, guides are right."""
+from __future__ import annotations
+
+import threading
+from http.server import ThreadingHTTPServer
+
+import numpy as np
+import pytest
+
+from test_ui import get, post, wait       # also skips this file when the robot models are missing
+
+
+@pytest.fixture
+def page(tmp_path):
+    from skydive_plus.ui.server import SKYDIVE_PRESET, App, make_handler
+    app = App(None, SKYDIVE_PRESET + ["run.ui_fps=2", "run.ui_size=[320,240]", "recorder.video=false",
+                                      f"recorder.root={tmp_path}"])
+    assert app.ready.wait(60) and app.session is not None, app.error
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield app, f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    app.shutdown()
+
+
+def still(base):
+    return wait(lambda: (s := get(base, "/api/live"))["pending"] == 0 or not s["running"])
+
+
+def test_pick_with_commands(page):
+    app, base = page
+    assert b"Robot arm control" in get(base, "/skydive")
+    assert post(base, "command", {"text": "z-5"})[0] == 409            # not started
+    assert post(base, "start")[0] == 200
+    code, out = post(base, "command", {"text": "z-5; fly"})
+    assert code == 400 and "fly" in out["error"] and get(base, "/api/live")["pending"] == 0
+
+    s = app.session
+    assert wait(lambda: s.status.get("thinking"))
+    p = s.scene.privileged(s.sim)
+    d = (np.asarray(p["red_cube_pos"]) - s.sim.tcp_pose()[0]) * 100
+    w, _, _, z = p["target_quat"]
+    yaw = np.degrees(2 * np.arctan2(z, w))
+    assert post(base, "command", {"text": f"x{d[0]:+.1f} y{d[1]:+.1f} r{yaw:+.0f}; z{d[2] + 6:+.1f}; z-6; close"})[0] == 200
+    assert still(base)
+    live = get(base, "/api/live")
+    assert live["live"]["gripper"] == "closed" and live["live"]["touching"] is True
+    assert post(base, "command", {"text": "up 18"})[0] == 200
+    assert wait(lambda: not get(base, "/api/live")["running"])
+    assert get(base, "/api/live")["summary"] == {"reason": "success", "success": True}
+
+
+def test_halt_stops_and_forgets(page):
+    app, base = page
+    post(base, "start")
+    s = app.session
+    assert wait(lambda: s.status.get("thinking"))
+    z0 = s.sim.tcp_pose()[0][2]
+    post(base, "command", {"text": "z-10"})
+    post(base, "command", {"text": "z-10; z-10"})
+    assert wait(lambda: s.sim.tcp_pose()[0][2] < z0 - 0.03)
+    assert post(base, "command", {"text": "stop"})[0] == 200
+    assert wait(lambda: get(base, "/api/live")["pending"] == 0, 5)
+    t = s.sim.time
+    assert wait(lambda: s.sim.time > t + 0.5)
+    z1 = s.sim.tcp_pose()[0][2]
+    t = s.sim.time
+    assert wait(lambda: s.sim.time > t + 1.0)
+    assert abs(s.sim.tcp_pose()[0][2] - z1) < 0.002 and z1 > z0 - 0.15
+    assert get(base, "/api/live")["running"] is True                   # still ready for commands
+    post(base, "command", {"text": "z+2"})
+    assert wait(lambda: s.sim.tcp_pose()[0][2] > z1 + 0.015)
+
+
+def test_guides_match_the_pictures(tmp_path):
+    """The projected position of the red cube is red in every camera that can see it."""
+    from skydive_plus.core.config import load_config
+    from skydive_plus.core.session import Session
+    from skydive_plus.core.types import EEGoal
+    s = Session(load_config(overrides=["run.ui_cameras=[front,side,gripper]", f"recorder.root={tmp_path}"]))
+    try:
+        s.reset(0)
+        cube = np.asarray(s.scene.privileged(s.sim)["red_cube_pos"])
+        s.controller.set_goal(EEGoal(pos=cube + [0, 0, 0.09], yaw=0.0, duration=1.5), s.sim)
+        for _ in range(250):
+            s._control_tick()
+        for cam in ("front", "side", "gripper"):
+            u, v = s.sim.project(cam, cube, 4 / 3)
+            r, g, b = s.sim.render(cam, 640, 480)[int(v * 480), int(u * 640)].astype(int)
+            assert r > 2 * g and r > 2 * b, (cam, u, v, r, g, b)
+        s._update_live()
+        g = s.live["guides"]
+        assert set(g) == {"front", "side", "gripper"}
+        assert g["front"]["axes"][2][1] < 0 and g["side"]["axes"][0][0] > 0      # +z up, +x right
+    finally:
+        s.close()

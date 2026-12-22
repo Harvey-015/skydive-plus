@@ -32,3 +32,4 @@ run:
   seed: 0
   ui_cameras: [front, side]
   ui_fps: 15
+  ui_size: [480, 360]      # width, height of the live view

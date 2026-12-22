@@ -245,6 +245,9 @@ class PiperReal(SimBackend):
     def render(self, camera, width, height):
         return self.twin.render(camera, width, height)      # the twin's view of the arm
 
+    def project(self, camera, point, aspect):
+        return self.twin.project(camera, point, aspect)
+
     def body_pos(self, name):
         return self.twin.body_pos(name)                     # twin only: not the real table
 
