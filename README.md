@@ -7,7 +7,7 @@ Franka、UR5e、PiPER 用同一套代码在 MuJoCo 中抓起方块；另有放�
 
 **还没有验证过**（以上结果都来自 Linux 仿真和脚本基线，不是大模型的表现）：
 - 真实大模型：GPT、Claude、Qwen、Ollama 的适配器只对本地假服务器测过，从未调用真实模型。
-- Windows：安装、仿真、`--viewer` 窗口和界面流畅度都没有试过。
+- Windows：安装、仿真和界面在一台电脑上跑通过；`--viewer` 窗口和界面流畅度没有专门试过。
 - 真实摄像头：只用视频文件代替测过。
 - Skydive：专用页面只用浏览器自动化、看截图操作的方式测过，没有用真的 Skydive 操作过。
 - PiPER 真机：驱动只对软件模拟测过，从未连过机械臂。请先不要用它控制真机。
@@ -31,6 +31,14 @@ skydive run arm=piper end_effector=piper_gripper scene=tabletop_pick_near model.
 skydive run scene=tabletop_stack # 其他任务：tabletop_place / tabletop_sort / tabletop_push
 skydive bench --episodes 5       # 模型 × 任务成功率对比表
 skydive ui model=panel           # 浏览器打开 http://127.0.0.1:8000 ，用按钮控制
+```
+
+如果 `conda env create` 长时间停在读取频道（Windows 上遇到过超过 7 分钟），可以中断，在 `skydive-plus` 文件夹里改用下面三步，其余步骤不变：
+
+```
+conda create -n skydive-plus python=3.11
+conda activate skydive-plus
+pip install -e ".[dev]"
 ```
 
 ### 用 Skydive 控制机械臂

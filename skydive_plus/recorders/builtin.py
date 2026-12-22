@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -17,6 +18,20 @@ def _jsonable(o):
     if isinstance(o, (np.floating, np.integer)):
         return o.item()
     return str(o)
+
+
+def _new_dir(root: Path, name: str) -> Path:
+    """Create a folder nobody else uses. Model names may hold characters that Windows does
+    not allow in file names (``qwen2.5vl:7b``), and runs may start in the same second."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(". ")
+    n = 1
+    while True:
+        path = root / (name if n == 1 else f"{name}_{n}")
+        try:
+            path.mkdir(parents=True)
+            return path
+        except FileExistsError:
+            n += 1
 
 
 @register("recorder", "none")
@@ -38,8 +53,8 @@ class EpisodeDir(Recorder):
 
     def start(self, config, meta):
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        self.dir = self.root / f"{stamp}_{meta.get('model', 'run')}"
-        (self.dir / "frames").mkdir(parents=True, exist_ok=True)
+        self.dir = _new_dir(self.root, f"{stamp}_{meta.get('model', 'run')}")
+        (self.dir / "frames").mkdir()
         (self.dir / "config.yaml").write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
                                               encoding="utf-8")
         self._log = open(self.dir / "decisions.jsonl", "w", encoding="utf-8")

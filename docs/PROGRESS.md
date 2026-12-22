@@ -18,6 +18,8 @@
 - 里程碑 8（部分）：`pytest -q` 68 项通过（含 PiPER 真机后端的软件模拟驱动测试、微调导出测试）。
 - UR5e（2026-12-21，`skydive bench --episodes 3 arm=ur5e`，脚本基线，种子 0–2）：抓起、放盘子、堆叠、分拣、推动各 3/3。
 - Skydive 操控页：在 Chromium（1280×720）里只看页面截图，用命令框、按钮和快捷键抓起红色方块，页面显示 SUCCESS；HALT 后机械臂停住、排队清空。`pytest -q` 96 项通过。
+- Windows + Python 3.11（一台电脑，2026-12-22）：`skydive run` 成功；测试 96 项通过 95 项，失败的一项是模型名带冒号时建不了记录文件夹，已修复并加了回归测试，修复后还没在 Windows 上重跑。普通面板和 `/skydive` 页面都能打开、有反应。
+- Claude 在 Windows 上看画面点普通面板的按钮，抓起了红色方块（按画面和夹爪接触读数判断；中途指令被改，系统没有自动判定成败）。
 - gitleaks v8.24.2：仓库无泄露。
 
 ## 未验证项
@@ -28,8 +30,7 @@
 - `driver: sdk` 从未连过真机（按 piper_sdk 0.6.2 源码写的）。控制真机属于 L3，第一次上真机前要维护者授权，并先低速、空桌面试关节运动。
 - 界面在 Windows 浏览器、有 GPU 的机器上的流畅度：未试（容器里 CPU 渲染，开界面时仿真明显变慢）。
 - 真的 Skydive 操作 `/skydive` 页面：未试（没有 API，只能在装了 ChatGPT 桌面版的电脑上试）。
-- Claude 电脑操控实际操作面板：未试。
-- Windows + conda 上运行仿真、`--viewer` 窗口：未在 Windows 上试过。
+- `--viewer` 窗口：未在 Windows 上试过。
 - `perception/webcam.py`：没有接过真实摄像头。
 - 模型适配器从未调用过真实 API 或真实 Ollama（暂不接付费 API）；只对假服务器测过请求格式。
 - `ssh_tunnel` 从未连过真实服务器。
@@ -40,9 +41,8 @@
 
 ## 下一步
 1. 在 Windows 上运行 `skydive ui --skydive`，让 Skydive 抓一次红色方块，记录它看错方向、点错或等太久的地方，再改页面。
-2. 订阅账户路线：在 Windows 上 `skydive ui model=panel`，用 Claude 桌面版电脑操控按界面按钮完成一次抓取，记录问题。
-3. 接一个真实 USB 摄像头，确认画面进入界面（`perception=webcam`）。
-4. 有 API Key 或本机 Ollama 后，补里程碑 5 的真实模型对比表（调用付费 API 属于 L3）。
+2. 接一个真实 USB 摄像头，确认画面进入界面（`perception=webcam`）。
+3. 有 API Key 或本机 Ollama 后，补里程碑 5 的真实模型对比表（调用付费 API 属于 L3）。
 5. PiPER 真机：维护者授权后，先低速、空桌面试关节运动（L3）。
 
 ## 已知技术债
