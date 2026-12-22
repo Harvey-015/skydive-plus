@@ -1,6 +1,7 @@
 """The /skydive page's server side: commands move the arm, halt stops it, guides are right."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -114,5 +115,42 @@ def test_guides_match_the_pictures(tmp_path):
         g = s.live["guides"]
         assert set(g) == {"front", "side", "gripper"}
         assert g["front"]["axes"][2][1] < 0 and g["side"]["axes"][0][0] > 0      # +z up, +x right
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("config, mode", [("default", "sync"), ("default", "realtime"), ("aloha", "sync")])
+def test_the_pictures_show_the_result_of_the_last_action(tmp_path, config, mode):
+    """In sync mode the world stands still while the operator looks, so an old picture would stay."""
+    from skydive_plus.assets import ASSET_DIR
+    from skydive_plus.core.config import CONFIG_DIR, load_config
+    from skydive_plus.core.session import Session, _jpeg
+    if config == "aloha" and not (ASSET_DIR / "menagerie" / "aloha" / "aloha.xml").exists():
+        pytest.skip("run scripts/fetch_assets.py first")
+    # so few live frames that none falls at the end of the motion by chance
+    s = Session(load_config(CONFIG_DIR / f"{config}.yaml", [
+        "model=panel", f"run.mode={mode}", "run.max_decisions=2", "run.ui_fps=0.01", "run.ui_cameras=[front]",
+        "run.ui_size=[320,240]", "recorder.video=false", f"recorder.root={tmp_path}"]))
+    looks, observe = [], s.observe
+
+    def shown_and_real():
+        return s.ui_frames["front"], _jpeg(s.sim.render("front", 320, 240))
+
+    def checked_observe():
+        obs = observe()
+        looks.append(shown_and_real())
+        return obs
+
+    s.observe = checked_observe
+    act = {"move": [0, 0, -5], "duration": 0.5}
+    if s.sim.multi_arm:
+        act = {"left": act, "duration": 0.5}
+    try:
+        s.model.submit(json.dumps({"actions": [act]}))
+        s.model.submit(json.dumps({"actions": [act], "done": True}))
+        s.run()
+        looks.append(shown_and_real())                  # and after the run
+        assert len({real for _, real in looks}) == 3    # the arm did move each time
+        assert all(shown == real for shown, real in looks)
     finally:
         s.close()

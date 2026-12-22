@@ -131,7 +131,10 @@ class Session:
         return f"{self.arm.description or self.cfg['arm'].get('mjcf')} with {self.ee.description or 'tool'}"
 
     def observe(self) -> Observation:
-        self._update_live()       # the UI shows exactly what the model is about to see
+        if self.pipelined:        # still moving: the live view follows by itself
+            self._update_live()
+        else:
+            self._show_now()      # the UI shows exactly what the model is about to see
         if hasattr(self.model, "observed"):
             self.model.observed()
         if not self.pipelined:    # the last decision has been carried out: this is its result
@@ -230,6 +233,14 @@ class Session:
         after = time.monotonic()
         self._next_ui = max(now + 1.0 / self.ui_fps, after + 3 * (after - now))
         self._update_live()
+
+    def _show_now(self):
+        """Publish pictures and values of this very moment. The live view alone skips frames, and
+        in sync mode nothing would replace an old picture while the operator decides."""
+        if self.ui_cameras:
+            self._render_ui(force=True)
+        else:
+            self._update_live()
 
     def _update_live(self):
         arms = {}
@@ -381,7 +392,7 @@ class Session:
         finally:
             self.status = {"state": "idle"}
             self.think_start = None
-        self._update_live()
+        self._show_now()
         self._close_step()
         summary = {
             # success is only known for the scene's own task
