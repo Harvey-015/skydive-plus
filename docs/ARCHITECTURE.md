@@ -65,6 +65,7 @@
 - `ui/static/skydive.html`（地址 `/skydive`）：一屏不滚动。按钮、快捷键和命令框都发同一种短命令，由 `ui/commands.py` 解析成 `ee_delta` 动作；有一处看不懂就整条不执行，并显示原因。超过 10 cm 的移动自动拆开，速度 15 cm/s。
 - 画面辅助线（`Session._guides`、`sim.project`）：每个仿真画面左下角标出 +X、+Y、+Z 的方向，夹爪正下方的桌面上画一个臂长 5 cm 的十字。只用机械臂自身位置计算，不泄露物体真值。真实摄像头没有标定，不画。
 - 夹爪相机：MuJoCo 后端给每种末端加一个跟着夹爪走的相机，名字是 `gripper`，任何模型都能用（`perception.cameras=[front,gripper]`）。
+- 思路窗口（`ui/static/thoughts.html`，地址 `/thoughts`，`GET /api/thoughts`、`GET /step/<编号>/<相机>.jpg`）：`Session.steps` 保留本次运行最近 200 步的画面、理由、动作、安全层修改和结果，新运行开始时清空。理由取自动作 JSON 的 `thought`；网页操作者用命令里的 `# 理由` 或 `POST /api/panel` 的 `thought` 提供，单独发送的 `# 理由` 附到下一个动作上，同时写进运行记录。
 - `POST /api/command`（短命令）、`GET /api/live`（页面高频读取的小状态）。`Session.halt()` 立即停住并清空排队的动作，运行不结束。
 - 预设：`run.mode=realtime`、最长 1800 秒、三个 640×480 画面。渲染慢的机器上，界面画面最多占四分之一时间，让机械臂优先。
 
