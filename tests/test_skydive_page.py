@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import numpy as np
@@ -48,6 +49,27 @@ def test_pick_with_commands(page):
     assert post(base, "command", {"text": "up 18"})[0] == 200
     assert wait(lambda: not get(base, "/api/live")["running"])
     assert get(base, "/api/live")["summary"] == {"reason": "success", "success": True}
+
+
+def test_nothing_pending_means_the_values_are_up_to_date(page):
+    """Between the end of a motion and the next look at the scene the live values are old."""
+    app, base = page
+    s = app.session
+    seen, observe = [], s.observe
+
+    def slow_observe():
+        end = time.monotonic() + 0.4
+        while time.monotonic() < end:
+            seen.append(s.pending())
+            time.sleep(0.01)
+        return observe()
+
+    post(base, "start")
+    assert wait(lambda: s.status.get("thinking"))
+    s.observe = slow_observe
+    post(base, "command", {"text": "z-3"})
+    assert wait(lambda: seen and s.status.get("thinking"))
+    assert min(seen) == 1 and s.pending() == 0
 
 
 def test_halt_stops_and_forgets(page):

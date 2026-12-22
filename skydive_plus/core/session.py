@@ -132,6 +132,8 @@ class Session:
 
     def observe(self) -> Observation:
         self._update_live()       # the UI shows exactly what the model is about to see
+        if hasattr(self.model, "observed"):
+            self.model.observed()
         if not self.pipelined:    # the last decision has been carried out: this is its result
             self._close_step()
         state, sensors = {}, {}
@@ -195,8 +197,12 @@ class Session:
 
     def pending(self) -> int:
         """Motions still to be finished, including button presses not looked at yet."""
-        inbox = getattr(self.model, "inbox", None)
-        return (inbox.qsize() if inbox else 0) + len(self.goals) + int(self.controller.busy())
+        motions = len(self.goals) + int(self.controller.busy())
+        if not hasattr(self.model, "open_presses"):
+            return motions
+        # a press counts until its result was observed, so at 0 the live values are its result
+        waiting = self.model.inbox.qsize()
+        return waiting + max(motions, self.model.open_presses() - waiting)
 
     def close(self):
         """Release the renderer, viewer, camera and compute (e.g. an SSH tunnel)."""
