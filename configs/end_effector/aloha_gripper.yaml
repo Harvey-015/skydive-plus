@@ -1,0 +1,13 @@
+type: mjcf
+description: ALOHA 2 parallel gripper (7 cm stroke) with a wrist camera
+mjcf: null              # already part of the arm model
+root_body: null
+tcp_body: "{arm}/gripper_link"
+actuators: ["{arm}/gripper"]
+open_ctrl: [0.037]
+close_ctrl: [0.002]
+open_q: {"{arm}/left_finger": 0.037, "{arm}/right_finger": 0.037}
+tcp_pos: [0.138, 0, -0.003]
+tcp_quat: [0.7071068, 0, 0.7071068, 0]     # the gripper points along the link's x axis
+contact_bodies: ["{arm}/left_finger_link", "{arm}/right_finger_link"]
+camera: "wrist_cam_{arm}"

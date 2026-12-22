@@ -174,8 +174,7 @@ class PiperReal(SimBackend):
     def _sync_twin(self):
         import mujoco
         d = self.twin.data
-        d.qpos[self.twin._qadr] = self._q
-        d.ctrl[self.twin._act] = self._q
+        self.twin.arms[""].set_q(self._q)
         mujoco.mj_kinematics(self.twin.model, d)
         mujoco.mj_comPos(self.twin.model, d)
 

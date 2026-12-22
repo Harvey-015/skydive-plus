@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import numpy as np
@@ -12,8 +13,8 @@ from test_ui import get, post, wait       # also skips this file when the robot 
 
 @pytest.fixture
 def page(tmp_path):
-    from skydive_plus.ui.server import SKYDIVE_PRESET, App, make_handler
-    app = App(None, SKYDIVE_PRESET + ["run.ui_fps=2", "run.ui_size=[320,240]", "recorder.video=false",
+    from skydive_plus.ui.server import App, make_handler, skydive_preset
+    app = App(None, skydive_preset(None) + ["run.ui_fps=2", "run.ui_size=[320,240]", "recorder.video=false",
                                       f"recorder.root={tmp_path}"])
     assert app.ready.wait(60) and app.session is not None, app.error
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
@@ -48,6 +49,27 @@ def test_pick_with_commands(page):
     assert post(base, "command", {"text": "up 18"})[0] == 200
     assert wait(lambda: not get(base, "/api/live")["running"])
     assert get(base, "/api/live")["summary"] == {"reason": "success", "success": True}
+
+
+def test_nothing_pending_means_the_values_are_up_to_date(page):
+    """Between the end of a motion and the next look at the scene the live values are old."""
+    app, base = page
+    s = app.session
+    seen, observe = [], s.observe
+
+    def slow_observe():
+        end = time.monotonic() + 0.4
+        while time.monotonic() < end:
+            seen.append(s.pending())
+            time.sleep(0.01)
+        return observe()
+
+    post(base, "start")
+    assert wait(lambda: s.status.get("thinking"))
+    s.observe = slow_observe
+    post(base, "command", {"text": "z-3"})
+    assert wait(lambda: seen and s.status.get("thinking"))
+    assert min(seen) == 1 and s.pending() == 0
 
 
 def test_halt_stops_and_forgets(page):

@@ -3,7 +3,7 @@
 让通用大模型（GPT、Claude、Qwen、本地或自部署模型）像 Skydive 那样直接控制机械臂：每一轮看到最新的相机画面和机器人状态，直接给出下一步动作，执行后再看、再修正。先在仿真中运行，之后接入真实相机和真实机械臂（AgileX PiPER）。模型、机械臂、末端、仿真后端、场景、感知、传感器、动作格式、执行层、安全层、提示词、记录、微调、算力位置都设计成可替换模块。
 
 ## 当前状态
-Franka、UR5e、PiPER 用同一套代码在 MuJoCo 中抓起方块；另有放盘子、堆叠、分拣、推动四个任务和对比表命令；Web 界面有实时画面、自然语言指令、大按钮控制面板和模块切换。详见 `docs/PROGRESS.md`。
+Franka、UR5e、PiPER 用同一套代码在 MuJoCo 中抓起方块；另有放盘子、堆叠、分拣、推动四个任务和对比表命令；双臂机器人 ALOHA 2 能在仿真里完成两只手之间的递交和一起抬长条；Web 界面有实时画面、自然语言指令、大按钮控制面板和模块切换。详见 `docs/PROGRESS.md`。
 
 **还没有验证过**（以上结果都来自 Linux 仿真和脚本基线，不是大模型的表现）：
 - 真实大模型：GPT、Claude、Qwen、Ollama 的适配器只对本地假服务器测过，从未调用真实模型。
@@ -11,6 +11,7 @@ Franka、UR5e、PiPER 用同一套代码在 MuJoCo 中抓起方块；另有放�
 - 真实摄像头：只用视频文件代替测过。
 - Skydive：专用页面只用浏览器自动化、看截图操作的方式测过，没有用真的 Skydive 操作过。
 - PiPER 真机：驱动只对软件模拟测过，从未连过机械臂。请先不要用它控制真机。
+- ALOHA 2：只在仿真里用脚本基线和网页按钮试过，没有大模型操作过，也没有真机驱动。
 - PiPER 在仿真里只跑过近处方块的抓取，其他任务的方块超出它的工作范围。
 
 ## 安装与最短验证
@@ -40,6 +41,19 @@ conda create -n skydive-plus python=3.11
 conda activate skydive-plus
 pip install -e ".[dev]"
 ```
+
+### 双臂机器人（ALOHA 2）
+两只手臂面对面，各带一个腕部摄像头。所有命令加 `--config configs/aloha.yaml`，不加就是原来的单臂：
+
+```
+python scripts/fetch_assets.py                                   # 以前下载过模型的，再运行一次以补上 ALOHA
+skydive run --config configs/aloha.yaml                          # 左手拿起长条，空中递给右手，放进绿色区域
+skydive run --config configs/aloha.yaml scene=dual_lift          # 双手一起抬起长条，保持水平
+skydive ui --config configs/aloha.yaml model=panel               # 网页控制，可选左手 / 右手 / 双手
+skydive ui --skydive --config configs/aloha.yaml                 # Skydive 操控页
+```
+
+命令框里用 `left:`、`right:`、`both:` 指定手臂：`left: x+3 right: z-5` 同时动，中间加 `;` 则先后动。
 
 ### 用 Skydive 控制机械臂
 Skydive 没有 API，它看屏幕、用鼠标和键盘操作。所以平台给它准备了一个专用网页：
@@ -84,4 +98,4 @@ Skydive 没有 API，它看屏幕、用鼠标和键盘操作。所以平台给�
 ## 许可证
 本项目代码使用 [Apache-2.0](LICENSE) 许可证。Copyright 2026 Harvey-015。
 
-机械臂模型不在本仓库里，由 `scripts/fetch_assets.py` 从 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) 下载，各有自己的许可证：Franka 为 Apache-2.0，UR5e 为 BSD-3-Clause，PiPER 为 MIT。
+机械臂模型不在本仓库里，由 `scripts/fetch_assets.py` 从 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) 下载，各有自己的许可证：Franka 为 Apache-2.0，UR5e 为 BSD-3-Clause，PiPER 为 MIT，ALOHA 2 为 BSD-3-Clause。

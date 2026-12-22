@@ -72,8 +72,7 @@ class _ZoneTask(TabletopPick):
         return bool(np.all(d < self.zones[zone] - self.half * 0.5))
 
     def _released(self, sim, c) -> bool:
-        tcp, _ = sim.tcp_pose()
-        return bool(np.linalg.norm(tcp - self._cube(sim, c)) > 0.04)
+        return all(np.linalg.norm(a.tcp_pose()[0] - self._cube(sim, c)) > 0.04 for a in sim.arms.values())
 
     def privileged(self, sim) -> dict:
         out = super().privileged(sim)

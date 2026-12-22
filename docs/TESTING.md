@@ -27,6 +27,8 @@ python scripts/fetch_assets.py
 | `skydive ui model=panel perception=webcam` | 界面多出 `webcam` 画面（USB 摄像头 0）；换成视频文件：加 `perception.device=路径` |
 | `skydive ui --skydive` | 浏览器打开 `/skydive`；按 START 后按钮、快捷键和命令框都能移动机械臂，HALT 立即停下，抓起红色方块后显示 SUCCESS |
 | `skydive ui model=panel` | 打开 http://127.0.0.1:8000 ，能看到前、侧相机画面；按“开始”后面板按钮可用，可以只靠按钮抓起红色方块 |
+| `skydive eval --config configs/aloha.yaml --episodes 10` | 双臂递交，脚本基线 10/10；加 `scene=dual_lift` 为双手抬长条，10/10 |
+| `skydive ui --config configs/aloha.yaml model=panel` | 四个画面（前、顶、左右腕部）；控制面板多出“左手 / 右手 / 双手” |
 | `gitleaks git . --redact` | 输出 `no leaks found`（需要单独安装 gitleaks；CI 中用 Docker 镜像运行） |
 
 ## 覆盖范围
@@ -47,6 +49,8 @@ python scripts/fetch_assets.py
 Skydive 操控页（`tests/test_commands.py`、`tests/test_skydive_page.py`）：短命令解析和报错、只用短命令抓起方块、HALT 停住并清空排队、辅助线与渲染画面对得上、夹爪相机能看到指尖下的方块。没有用真的 Skydive 测过。
 
 思路窗口（`tests/test_thoughts.py`）：理由、动作、结果和画面逐步对应，单独的理由只附到下一个动作，新运行清空，非网页模型显示它实际收到的画面。
+
+双臂（`tests/test_dual_arm.py`）：两个双臂任务各用种子 0 由脚本基线完成，没有递交就放下不算成功，单手和双手同时动作，两臂相撞前停住且能再分开，两只 PiPER 用同一套代码，网页按钮和命令框只动选中的手臂。
 
 没有 GPU 的机器（如 CI、云容器）画面用 CPU 渲染，界面刷新会明显拖慢仿真；测试里把界面刷新率降到 2 帧/秒。
 

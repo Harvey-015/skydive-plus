@@ -23,8 +23,10 @@ from typing import Any
 
 import numpy as np
 
+from ..action_spaces.base import MultiArmActions
+from ..controllers.multi import MultiArmController
 from .registry import build
-from .types import Decision, EEGoal, JointGoal, Observation
+from .types import Decision, EEGoal, JointGoal, MultiGoal, Observation
 
 # never repeats, also after a restart, so an open page can tell old steps from new ones
 _step_ids = itertools.count(int(time.time() * 1000))
@@ -38,29 +40,35 @@ def _jpeg(img) -> bytes:
 
 
 def _tip(live: dict) -> dict:
+    if "arms" in live:
+        return {"arms": {n: _tip(a) for n, a in live["arms"].items()}}
     return {k: live[k] for k in ("tcp_pos_m", "gripper", "touching") if k in live}
 
 
 def _describe(goals: list, ref: dict) -> list[dict]:
     """The decision's actions as plain changes (cm, degrees), whatever the action space."""
     out = []
-    pos, yaw, q = ref.get("pos"), ref.get("yaw"), ref.get("q")
     for g in goals:
-        a: dict[str, Any] = {}
-        if isinstance(g, EEGoal):
-            if g.pos is not None and pos is not None:
-                a["move_cm"] = np.round((g.pos - np.asarray(pos)) * 100, 1).tolist()
-                pos = g.pos
-            if g.yaw is not None and yaw is not None:
-                a["rotate_deg"] = round(math.degrees(g.yaw - yaw), 1)
-                yaw = g.yaw
-        elif isinstance(g, JointGoal) and g.q is not None and q is not None:
-            a["joints_deg"] = np.round(np.degrees(g.q - np.asarray(q)), 1).tolist()
-            q = g.q
-        if g.gripper is not None:
-            a["gripper"] = "close" if g.gripper > 0.5 else "open"
-        out.append(a)
+        out.append(_change(g, ref))
+        ref = g.advance(ref)
     return out
+
+
+def _change(g, ref: dict) -> dict[str, Any]:
+    if isinstance(g, MultiGoal):
+        return {"arms": {n: _change(one, ref[n]) for n, one in g.goals.items()}}
+    a: dict[str, Any] = {}
+    pos, yaw, q = ref.get("pos"), ref.get("yaw"), ref.get("q")
+    if isinstance(g, EEGoal):
+        if g.pos is not None and pos is not None:
+            a["move_cm"] = np.round((g.pos - np.asarray(pos)) * 100, 1).tolist()
+        if g.yaw is not None and yaw is not None:
+            a["rotate_deg"] = round(math.degrees(g.yaw - yaw), 1)
+    elif isinstance(g, JointGoal) and g.q is not None and q is not None:
+        a["joints_deg"] = np.round(np.degrees(g.q - np.asarray(q)), 1).tolist()
+    if g.gripper is not None:
+        a["gripper"] = "close" if g.gripper > 0.5 else "open"
+    return a
 
 
 class Session:
@@ -85,11 +93,17 @@ class Session:
         self.sim = build("sim", cfg["sim"])
         self.sim.load(self.arm, self.ee, self.scene)
         self.perception = build("perception", cfg["perception"])
+        self.ui_cameras = self.sim.expand_cameras(self.ui_cameras)
         if self.ui_cameras:                 # a real camera is always shown in the UI
             self.ui_cameras += [n for n in self.perception.names if n not in self.ui_cameras]
         self.sensors = [build("sensor", s) for s in cfg.get("sensors", [])]
         self.action_space = build("action_space", cfg["action_space"])
-        self.controller = build("controller", cfg["controller"])
+        if self.sim.multi_arm:
+            names = list(self.sim.arms)
+            self.action_space = MultiArmActions(self.action_space, names)
+            self.controller = MultiArmController({n: build("controller", cfg["controller"]) for n in names})
+        else:
+            self.controller = build("controller", cfg["controller"])
         self.safety = build("safety", cfg.get("safety") or {"type": "none"})
         self.prompt = build("prompt", cfg.get("prompt") or {"type": "default"})
         self.recorder = build("recorder", cfg.get("recorder") or {"type": "none"})
@@ -118,16 +132,20 @@ class Session:
 
     def observe(self) -> Observation:
         self._update_live()       # the UI shows exactly what the model is about to see
+        if hasattr(self.model, "observed"):
+            self.model.observed()
         if not self.pipelined:    # the last decision has been carried out: this is its result
             self._close_step()
-        p, R = self.sim.tcp_pose()
-        tcp_yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
-        state = {"tcp_pos_m": [round(float(v), 4) for v in p],
-                 "tcp_yaw_deg": round(tcp_yaw, 1),
-                 "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open"}
-        sensors = {}
-        for s in self.sensors:
-            sensors.update(s.read(self.sim))
+        state, sensors = {}, {}
+        for name, arm in self.sim.arms.items():
+            p, R = arm.tcp_pose()
+            tcp_yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
+            state[name] = {"tcp_pos_m": [round(float(v), 4) for v in p],
+                           "tcp_yaw_deg": round(tcp_yaw, 1),
+                           "gripper": "closed" if arm.gripper_cmd() > 0.5 else "open"}
+            sensors[name] = {k: v for s in self.sensors for k, v in s.read(arm).items()}
+        if not self.sim.multi_arm:
+            (state,), (sensors,) = state.values(), sensors.values()
         return Observation(t=self.sim.time, images=self.perception.capture(self.sim), state=state,
                            sensors=sensors, privileged=self.scene.privileged(self.sim), task=self.task)
 
@@ -135,7 +153,9 @@ class Session:
         self.sim.reset(self.seed if seed is None else seed)
         self.controller.reset(self.sim)
         self.model.reset()
-        self.prompt.reset(task=self.task, scene=self.scene.describe(), robot=self._robot_text(),
+        self.safety.reset()
+        scene = f"{self.scene.describe()} {getattr(self.arm, 'placement', '')}".strip()
+        self.prompt.reset(task=self.task, scene=scene, robot=self._robot_text(),
                           action_format=self.action_space.instructions())
         self.goals.clear()
         self._halt.clear()
@@ -177,8 +197,12 @@ class Session:
 
     def pending(self) -> int:
         """Motions still to be finished, including button presses not looked at yet."""
-        inbox = getattr(self.model, "inbox", None)
-        return (inbox.qsize() if inbox else 0) + len(self.goals) + int(self.controller.busy())
+        motions = len(self.goals) + int(self.controller.busy())
+        if not hasattr(self.model, "open_presses"):
+            return motions
+        # a press counts until its result was observed, so at 0 the live values are its result
+        waiting = self.model.inbox.qsize()
+        return waiting + max(motions, self.model.open_presses() - waiting)
 
     def close(self):
         """Release the renderer, viewer, camera and compute (e.g. an SSH tunnel)."""
@@ -208,13 +232,18 @@ class Session:
         self._update_live()
 
     def _update_live(self):
-        p, _ = self.sim.tcp_pose()
-        self.live = {"t": round(self.sim.time, 2), "tcp_pos_m": [round(float(v), 3) for v in p],
-                     "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open",
-                     "guides": self._guides(p)}
-        for s in self.sensors:
-            if "touching" in (r := s.read(self.sim)):
-                self.live["touching"] = r["touching"]
+        arms = {}
+        for name, arm in self.sim.arms.items():
+            p, _ = arm.tcp_pose()
+            arms[name] = {"tcp_pos_m": [round(float(v), 3) for v in p],
+                          "gripper": "closed" if arm.gripper_cmd() > 0.5 else "open",
+                          "guides": self._guides(p)}
+            for s in self.sensors:
+                if "touching" in (r := s.read(arm)):
+                    arms[name]["touching"] = r["touching"]
+        # one arm: its values directly; several: under "arms", by name
+        self.live = {"t": round(self.sim.time, 2),
+                     **({"arms": arms} if self.sim.multi_arm else arms[""])}
 
     def _guides(self, tip) -> dict:
         """Drawing aids per simulated camera: where the gripper tip is, a cross with 5 cm arms
@@ -270,12 +299,12 @@ class Session:
         self.notes = []
         start = ref = self.controller.reference(self.sim)
         for g in d.goals:
-            g, notes = self.safety.filter(g, ref, self.sim)
+            g, notes = self.safety.filter_all(g, ref, self.sim)
             self.feedback += notes
             self.notes += notes
             if g is not None:
                 safe.append(g)
-                ref = {**ref, "pos": getattr(g, "pos", ref.get("pos")), "yaw": getattr(g, "yaw", ref.get("yaw"))}
+                ref = g.advance(ref)
         with self._lock:
             if self.pipelined:
                 self.goals.clear()      # newest decision wins
@@ -308,6 +337,11 @@ class Session:
     # ------------------------------------------------------------------ physics
     def _control_tick(self):
         dt = 1.0 / self.control_hz
+        if (why := self.safety.guard(self.sim)):
+            self._halt.set()
+            if why not in self.feedback:
+                self.feedback.append(why)
+                self.notes = [*self.notes, why]
         with self._lock:
             if self._halt.is_set():
                 self._halt.clear()
@@ -317,6 +351,7 @@ class Session:
                 self.controller.set_goal(self.goals.popleft(), self.sim)
         self.controller.update(self.sim, dt)
         self.sim.step(max(1, round(dt / self.sim.timestep)))
+        self.scene.update(self.sim)
 
     def _finished(self) -> str | None:
         if self._stop.is_set():

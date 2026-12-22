@@ -27,10 +27,17 @@ class DiffIK(Controller):
     The commanded pose moves linearly to each goal over the goal's duration
     (``interpolate: false`` = pass-through: jump straight to the model's target); each tick
     the joint targets are nudged so the measured TCP follows it. Works for any arm the
-    sim backend exposes a Jacobian for."""
+    sim backend exposes a Jacobian for.
+
+    ``servo_delay`` (seconds, one value per joint) is for arms whose joints follow their
+    targets with a clear delay. Correcting the measured error at every tick would then
+    overshoot and oscillate, so the pose the joints are already heading for is corrected
+    instead, and moving joints get targets that far ahead in time. Once the arm has come to
+    rest, the remaining error (it sags under its own weight) is taken out slowly at
+    ``settle_gain`` per second."""
 
     DEFAULTS = dict(damping=0.05, pos_gain=0.6, rot_gain=0.6, max_dq=0.05, nullspace_gain=0.02,
-                    max_lead=0.15)
+                    max_lead=0.15, servo_delay=None, settle_gain=4.0)
 
     def __init__(self, tool_down: bool = True, interpolate: bool = True, **gains):
         unknown = set(gains) - set(self.DEFAULTS)
@@ -46,6 +53,8 @@ class DiffIK(Controller):
              **self._explicit}
         self.damping, self.kp, self.kr = g["damping"], g["pos_gain"], g["rot_gain"]
         self.max_dq, self.kn, self.max_lead = g["max_dq"], g["nullspace_gain"], g["max_lead"]
+        self.servo_delay = None if g["servo_delay"] is None else np.asarray(g["servo_delay"], float)
+        self.settle_gain = g["settle_gain"]
 
     def reset(self, sim):
         p, R = sim.tcp_pose()
@@ -65,6 +74,8 @@ class DiffIK(Controller):
         self._start = (self.pos.copy(), self.yaw)
         self._goal = None
         self._t = 0.0
+        self._settle = np.zeros(6)
+        self._last_p = p.copy()
 
     def set_goal(self, goal, sim):
         if not isinstance(goal, EEGoal):
@@ -94,19 +105,27 @@ class DiffIK(Controller):
         # turn about the tool axis; for a tool pointing straight down (axis = -z) this is
         # the same as turning about the world z axis by +yaw
         Rd = self.R0 @ rotz(-self.yaw)
-        err = np.concatenate([self.kp * (self.pos - p), self.kr * orientation_error(R, Rd)])
+        err = np.concatenate([self.pos - p, orientation_error(R, Rd)])
         J = sim.tcp_jacobian()
+        q = sim.arm_q()
+        if self.servo_delay is not None:
+            if not self.busy() and np.linalg.norm(p - self._last_p) < 0.02 * dt:
+                limit = np.array([0.04] * 3 + [0.15] * 3)
+                self._settle = np.clip(self._settle + self.settle_gain * dt * err, -limit, limit)
+            self._last_p = p
+            err = err + self._settle - J @ (self.q_cmd - q)
+        err = err * np.repeat([self.kp, self.kr], 3)
         JJt = J @ J.T + (self.damping ** 2) * np.eye(6)
         Jpinv = J.T @ np.linalg.inv(JJt)
-        q = sim.arm_q()
         dq = Jpinv @ err + (np.eye(len(q)) - Jpinv @ J) @ (self.kn * (self.q_home - q))
         dq = np.clip(dq, -self.max_dq, self.max_dq)
         lo, hi = sim.arm_limits()
         # integrate on the commanded joints (weak position servos, e.g. PiPER's wrist, lag
         # behind; stepping from the measured q would stall them), but never run far ahead
         base = np.clip(self.q_cmd, q - self.max_lead, q + self.max_lead)
-        self.q_cmd = np.clip(base + dq, lo, hi)
-        sim.set_arm_targets(self.q_cmd)
+        last, self.q_cmd = self.q_cmd, np.clip(base + dq, lo, hi)
+        ahead = 0.0 if self.servo_delay is None else self.servo_delay * (self.q_cmd - last) / dt
+        sim.set_arm_targets(self.q_cmd + ahead)
 
     def reference(self, sim):
         return {"pos": self.pos.copy(), "yaw": self.yaw, "gripper": sim.gripper_cmd(),

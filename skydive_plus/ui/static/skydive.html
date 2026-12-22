@@ -41,6 +41,10 @@
   button[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:#fff; }
   button[aria-pressed=true] small { color:#fff; }
   #bar button { min-height:40px; padding:4px 14px; }
+  #arms { display:flex; gap:8px; }
+  #arms[hidden] { display:none; }
+  #arms button { flex:1; min-height:44px; }
+  #info .tip { display:inline-flex; gap:14px; }
   #line { display:flex; gap:8px; align-items:center; }
   #cmd { flex:1; font:600 18px ui-monospace,Consolas,monospace; padding:9px 12px; border:2px solid var(--line); border-radius:10px; }
   #line button { min-height:46px; padding:4px 18px; }
@@ -64,13 +68,12 @@
 <div id="cams"></div>
 
 <div id="info">
-  <span>gripper tip:</span>
-  <span class="x">x=<span id="px">-</span></span><span class="y">y=<span id="py">-</span></span><span class="z">z=<span id="pz">-</span> cm</span>
-  <span>gripper: <span id="grip">-</span></span>
-  <span>touching: <span id="touch">-</span></span>
+  <span id="tips"></span>
   <span>moves left: <span id="pending">0</span></span>
   <span id="msg" role="status"></span>
 </div>
+
+<div id="arms" role="group" aria-label="which arm moves" hidden></div>
 
 <div id="controls">
   <button data-turn="1" aria-label="turn left">⟲ TURN<small>15° · Q</small></button>
@@ -106,7 +109,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#ff5252", "#3ddc6d", "#6ea0ff"];
-let L = {}, step = 5, camsShown = "", msgUntil = 0, repeatSent = false;
+const ARM_COLORS = ["#ff00c8", "#00e5ff"];                // cross of the first and second arm
+let L = {}, step = 5, arm = "", armsShown = "", camsShown = "", msgUntil = 0, repeatSent = false;
 
 function say(text) { $("msg").textContent = text; msgUntil = Date.now() + 5000; }
 
@@ -119,7 +123,30 @@ async function post(cmd, body = {}) {
   } catch { say("no connection to the program"); }
   return false;
 }
-const send = (text) => post("command", {text});
+const send = (text) => post("command", {text, arm});
+
+const armsOf = (live) => live.arms || {"": live};       // one arm: its values are not nested
+function setArm(name) {
+  arm = name;
+  document.querySelectorAll("#arms button").forEach(b => b.setAttribute("aria-pressed", b.dataset.arm === name));
+}
+function showArms(names) {
+  if (names.join() === armsShown) return;
+  armsShown = names.join();
+  const several = names.length > 1;
+  $("arms").hidden = !several;
+  $("arms").replaceChildren(...(several ? [...names, "both"] : []).map((n, i) => {
+    const b = document.createElement("button");
+    b.dataset.arm = n;
+    b.setAttribute("aria-label", n === "both" ? "move both arms" : `move the ${n} arm`);
+    b.innerHTML = "<span></span> <small style='display:inline'></small>";
+    b.firstChild.textContent = n === "both" ? "BOTH ARMS" : n.toUpperCase() + " ARM";
+    b.lastChild.textContent = "· " + (n === "both" ? 0 : 8 + i);
+    b.onclick = () => { setArm(n); b.blur(); };
+    return b;
+  }));
+  setArm(several ? names[0] : "");
+}
 
 function setStep(n) {
   step = n;
@@ -138,11 +165,12 @@ document.querySelectorAll("#controls button").forEach(b => b.onclick = () => { p
 
 const KEYS = {w: "forward +X", s: "back -X", a: "left +Y", d: "right -Y", r: "up +Z", f: "down -Z", q: "turn left",
               e: "turn right", o: "open gripper", c: "close gripper", " ": "halt", 1: "step 1 cm", 2: "step 2 cm",
-              3: "step 5 cm", 4: "step 10 cm"};
+              3: "step 5 cm", 4: "step 10 cm", 8: 0, 9: 1, 0: -1};      // 8, 9, 0: choose the arm
 document.addEventListener("keydown", (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target === $("cmd") || $("dlg").open) return;
   const label = KEYS[ev.key.toLowerCase()];
-  if (!label) return;
+  if (label === undefined) return;
+  if (typeof label === "number") return [...document.querySelectorAll("#arms button")].at(label)?.click();
   ev.preventDefault();
   // a held key keeps the arm going without piling up moves that would run on after release
   if (ev.repeat && (repeatSent || (L.pending || 0) > 1)) return;
@@ -169,11 +197,13 @@ function arrow(x1, y1, x2, y2, color, label) {
       text-anchor="middle" paint-order="stroke" stroke="#000" stroke-width="3">${label}</text>`;
 }
 
-function guides(g) {
+function guides(g, color, name, axes) {
   const W = 640, H = 480, px = ([u, v]) => [u * W, v * H];
   const [tx, ty] = px(g.tip), [mid, x1, x2, y1, y2] = g.cross.map(px);
-  const line = (a, b, more = "") => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#ff00c8" stroke-width="2.5" ${more}/>`;
+  const line = (a, b, more = "") => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="2.5" ${more}/>`;
   let out = line([tx, ty], mid, 'stroke-dasharray="6 5"') + line(x1, x2) + line(y1, y2);
+  if (name) out += `<text x="${mid[0] + 10}" y="${mid[1] + 24}" fill="${color}" font-size="20" font-weight="700" paint-order="stroke" stroke="#000" stroke-width="3">${name[0].toUpperCase()}</text>`;
+  if (!axes) return out;
   const v = g.axes.map(px), longest = Math.max(...v.map(([x, y]) => Math.hypot(x, y)));
   v.forEach(([x, y], i) => {          // an axis pointing at the camera cannot be shown
     const n = Math.hypot(x, y);
@@ -203,21 +233,27 @@ function showCams(cams) {
 }
 
 function render() {
-  const s = L.summary, live = L.live || {}, p = live.tcp_pos_m;
+  const s = L.summary, arms = armsOf(L.live || {}), names = Object.keys(arms);
+  showArms(names);
   const [text, cls] = L.error ? ["ERROR: " + L.error, "bad"]
     : L.running ? [L.pending ? "MOVING" : "READY", "run"]
     : s ? (s.success ? ["SUCCESS", "ok"] : [`ENDED (${s.reason})`, "bad"]) : ["press START", ""];
   $("state").textContent = text; $("state").className = cls;
   $("task").textContent = L.task || "-";
-  if (p) ["px", "py", "pz"].forEach((id, i) => $(id).textContent = (p[i] * 100).toFixed(1));
-  $("grip").textContent = live.gripper || "-";
-  $("touch").textContent = live.touching === undefined ? "-" : live.touching ? "YES" : "no";
+  $("tips").innerHTML = names.map(n => {
+    const a = arms[n], p = (a.tcp_pos_m || []).map(v => (v * 100).toFixed(1));
+    const xyz = ["x", "y", "z"].map((c, i) => `<span class="${c}">${c}=${p[i] ?? "-"}</span>`).join("");
+    return `<span class="tip"><span>${n ? n.toUpperCase() : "gripper"} tip:</span>${xyz}<span>cm</span>`
+      + `<span>gripper: ${a.gripper || "-"}</span><span>touching: ${a.touching === undefined ? "-" : a.touching ? "YES" : "no"}</span></span>`;
+  }).join("<br>");
   $("pending").textContent = L.pending ?? 0;
   if (Date.now() > msgUntil) $("msg").textContent = (L.notes || []).join("; ");
   showCams(L.cameras || []);
   for (const box of document.querySelectorAll(".cam")) {
-    const g = (live.guides || {})[box.dataset.cam];
-    box.querySelector("svg").innerHTML = g ? guides(g) : "";
+    box.querySelector("svg").innerHTML = names.map((n, i) => {
+      const g = (arms[n].guides || {})[box.dataset.cam];
+      return g ? guides(g, ARM_COLORS[i % 2], n, i === 0) : "";
+    }).join("");
   }
   const on = L.running && L.panel;
   document.querySelectorAll("#controls button:not([data-step])").forEach(b => b.disabled = !on);
@@ -242,7 +278,8 @@ How it works:
 - Each button press moves the gripper by the chosen step. Presses queue up and run in order; "moves left" shows how many remain. HALT stops at once and clears the queue.
 - The arrows in the lower left of each camera picture show where +X, +Y and +Z point in that picture. The pink cross lies on the table directly below the gripper; each of its arms is 5 cm long, so use it to judge distances.
 - Keyboard: W/S = +X/-X, A/D = +Y/-Y, R/F = up/down, Q/E = turn, O/C = open/close, Space = HALT, 1-4 = step size.
-- Or type several moves in the command box and press Enter, for example: x+3 y-2 ; z-5 ; close ; z+10   (cm; r+15 turns 15 degrees)
+${armsShown.includes(",") ? `- The robot has several arms: ${armsShown.replaceAll(",", ", ")}. Press LEFT ARM, RIGHT ARM or BOTH ARMS (keys 8, 9, 0) to choose who moves; it stays chosen. In the command box name the arm: left: x+3 ; right: z-5 runs one after the other, left: x+3 right: z-5 (no ;) at the same time, both: z+5 moves both. The cross of the left arm is pink (L), that of the right arm light blue (R). The arms are stopped when they come too close to each other.
+` : ""}- Or type several moves in the command box and press Enter, for example: x+3 y-2 ; z-5 ; close ; z+10   (cm; r+15 turns 15 degrees)
 - The user follows your reasoning in another window. Give a short reason in Chinese after a # at the end of a command: what you see and why you move this way, for example: x+3 y-2 # 方块在十字右前方，先对准. Before using buttons or keys you can enter a reason alone, starting with #; it goes with the next move. One reason per group of moves is enough, and never let it delay HALT.
 
 Tips:

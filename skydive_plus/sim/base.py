@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 import numpy as np
 
@@ -26,7 +27,28 @@ class SimBackend(ABC):
     @abstractmethod
     def timestep(self) -> float: ...
 
-    # --- arm -------------------------------------------------------------
+    @property
+    def arms(self) -> dict[str, Any]:
+        """Every arm by name. Each value offers the arm methods below, for that arm only;
+        a robot with one arm is just ``{"": self}``."""
+        return {"": self}
+
+    @property
+    def multi_arm(self) -> bool:
+        return len(self.arms) > 1
+
+    def arm_distance(self, limit: float) -> float:
+        """Smallest gap between two different arms [m]; ``limit`` if it is larger."""
+        return limit
+
+    def expand_cameras(self, names) -> list[str]:
+        """``gripper`` stands for the wrist camera of every arm."""
+        out: list[str] = []
+        for n in names:
+            out += [f"gripper_{a}" for a in self.arms] if n == "gripper" and self.multi_arm else [n]
+        return out
+
+    # --- arm (of a multi-arm robot: the first one) -------------------------
     @abstractmethod
     def arm_q(self) -> np.ndarray: ...
 
@@ -68,6 +90,10 @@ class SimBackend(ABC):
     @abstractmethod
     def contact_force(self, bodies: list[str]) -> float:
         """Total normal contact force on the given bodies [N] (touch placeholder)."""
+
+    def touches(self, body: str) -> bool:
+        """Do this arm's fingers touch the given scene body?"""
+        raise NotImplementedError
 
     def launch_viewer(self):
         return None

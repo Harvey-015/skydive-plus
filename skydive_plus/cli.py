@@ -8,6 +8,7 @@
   skydive export runs/* --out exports/sft.jsonl
   skydive ui model=panel                     # Web UI on http://127.0.0.1:8000
   skydive ui --skydive                       # page for ChatGPT Skydive to operate the arm
+  skydive ui --config configs/aloha.yaml model=panel     # two arms (ALOHA 2)
   skydive bench --models scripted,claude --scenes tabletop_pick,tabletop_stack
                                              # success-rate table: models x tasks
 """
@@ -72,9 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "bench":
         return _bench(a)
     elif a.cmd == "ui":
-        from .ui.server import SKYDIVE_PRESET, serve
+        from .ui.server import serve, skydive_preset
         if a.skydive:
-            serve(a.config, SKYDIVE_PRESET + a.overrides, a.host, a.port, page="skydive",
+            serve(a.config, skydive_preset(a.config) + a.overrides, a.host, a.port, page="skydive",
                   open_browser=not a.no_browser)
         else:
             serve(a.config, a.overrides, a.host, a.port)

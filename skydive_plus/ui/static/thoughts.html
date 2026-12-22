@@ -44,7 +44,11 @@ function el(tag, text = "", cls = "") {
   return e;
 }
 
+const ARM_NAMES = {left: "左手", right: "右手"};
+const perArm = (arms, text) => Object.entries(arms).map(([n, a]) => `${ARM_NAMES[n] || n}：${text(a)}`).join("；");
+
 function actionText(a) {
+  if (a.arms) return perArm(a.arms, actionText);
   const out = [], [x, y, z] = a.move_cm || [0, 0, 0];
   if (x) out.push(`${x > 0 ? "前" : "后"} ${Math.abs(x)} cm`);
   if (y) out.push(`${y > 0 ? "左" : "右"} ${Math.abs(y)} cm`);
@@ -57,9 +61,13 @@ function actionText(a) {
 
 function resultText(s) {
   if (!s.after) return "执行中…";
-  const p = (s.after.tcp_pos_m || []).map(v => (v * 100).toFixed(1));
-  const out = [`指尖到 x=${p[0]} y=${p[1]} z=${p[2]} cm`, s.after.gripper === "closed" ? "夹爪闭合" : "夹爪张开"];
-  if (s.after.touching !== undefined) out.push(s.after.touching ? "手指碰到东西" : "手指没碰到东西");
+  return s.after.arms ? perArm(s.after.arms, tipText) : tipText(s.after);
+}
+
+function tipText(a) {
+  const p = (a.tcp_pos_m || []).map(v => (v * 100).toFixed(1));
+  const out = [`指尖到 x=${p[0]} y=${p[1]} z=${p[2]} cm`, a.gripper === "closed" ? "夹爪闭合" : "夹爪张开"];
+  if (a.touching !== undefined) out.push(a.touching ? "手指碰到东西" : "手指没碰到东西");
   return out.join("，");
 }
 

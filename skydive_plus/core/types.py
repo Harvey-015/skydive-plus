@@ -23,16 +23,37 @@ class Goal:
     gripper: float | None = None   # 0 = open, 1 = closed, None = keep
     duration: float = 0.5
 
+    def advance(self, ref: dict[str, Any]) -> dict[str, Any]:
+        """The reference after this goal, i.e. where the next relative step starts."""
+        return ref
+
 
 @dataclass
 class EEGoal(Goal):
     pos: np.ndarray | None = None  # absolute TCP position, base frame [m]
     yaw: float | None = None       # TCP yaw around world z [rad]
 
+    def advance(self, ref):
+        return {**ref, "pos": ref.get("pos") if self.pos is None else self.pos,
+                "yaw": ref.get("yaw") if self.yaw is None else self.yaw}
+
 
 @dataclass
 class JointGoal(Goal):
     q: np.ndarray | None = None    # absolute arm joint targets [rad]
+
+    def advance(self, ref):
+        return ref if self.q is None else {**ref, "q": self.q}
+
+
+@dataclass
+class MultiGoal(Goal):
+    """One goal per arm, started together. Arms that are not named stay where they are.
+    ``reference`` dicts of a multi-arm robot are likewise keyed by arm name."""
+    goals: dict[str, Goal] = field(default_factory=dict)
+
+    def advance(self, ref):
+        return {**ref, **{name: g.advance(ref[name]) for name, g in self.goals.items()}}
 
 
 @dataclass

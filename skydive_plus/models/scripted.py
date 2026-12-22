@@ -33,6 +33,7 @@ class ScriptedPicker(Model):
         self.phase = "approach"
         self.lift_from = None
         self.step_i = 0
+        self.step_start = None
 
     def _move(self, tcp, target, rotate=0.0, gripper="keep", dur=None):
         d = (np.asarray(target) - np.asarray(tcp)) * 100.0
@@ -45,6 +46,8 @@ class ScriptedPicker(Model):
 
     def act(self, prompt, obs):
         p = obs.privileged
+        if "tcp_pos_m" not in obs.state:
+            return self._act_arms(obs)
         if p.get("plan"):
             return self._act_plan(obs)
         cube = np.asarray(p[p["target"] + "_pos"])
@@ -177,3 +180,52 @@ class ScriptedPicker(Model):
             return self._move(tcp, goal - u * 0.0, gripper="close"), False
         goal = np.array([tcp[0], tcp[1], obj[2] + hover])            # retreat
         return self._move(tcp, goal, gripper="close"), bool(tcp[2] > goal[2] - 0.01)
+
+    # ------------------------------------------------------------ several arms
+    def _act_arms(self, obs):
+        """Follow the scene's plan for a robot with several arms. Each step says for some arms
+        where the tool goes, and is finished when all of them are there:
+
+        ``on`` an object (``along`` its long axis, ``up`` metres above it, ``turn`` degrees
+        relative to it), ``by`` an offset from where the step began, ``to`` a point (with
+        ``bring``: this object goes there, not the tool), and/or a ``gripper`` command."""
+        p = obs.privileged
+        plan = p.get("plan")
+        if not plan or "op" in plan[0]:
+            raise ValueError("with several arms the scripted baseline only solves the dual_* scenes")
+        if self.step_i >= len(plan):
+            return json.dumps({"thought": "all steps done", "actions": [], "done": True}), {}
+        step = plan[self.step_i]
+        if self.step_start is None:
+            self.step_start = {n: np.asarray(s["tcp_pos_m"]) for n, s in obs.state.items()}
+        action, there = {}, True
+        for name, want in step.items():
+            tcp = np.asarray(obs.state[name]["tcp_pos_m"])
+            goal, yaw = self._arm_goal(want, p, tcp, self.step_start[name])
+            rot = 0.0 if yaw is None else (yaw - obs.state[name]["tcp_yaw_deg"] + 180) % 360 - 180
+            there = there and np.linalg.norm(goal - tcp) < 0.006 and abs(rot) < 3
+            action[name] = self._move(tcp, goal, rotate=float(np.clip(rot, -30, 30)), gripper=want.get("gripper", "keep"))
+        only_grip = all(set(want) == {"gripper"} for want in step.values())
+        action["duration"] = 0.8 if only_grip else max(a["duration"] for a in action.values())
+        for a in action.values():
+            if isinstance(a, dict):
+                del a["duration"]
+        thought = f"step {self.step_i + 1}/{len(plan)}: {', '.join(step)}"
+        if there:
+            self.step_i += 1
+            self.step_start = None
+        return json.dumps({"thought": thought, "actions": [action], "done": self.step_i >= len(plan)}), {}
+
+    @staticmethod
+    def _arm_goal(want, p, tcp, start):
+        """-> (tool position, absolute tool yaw in degrees or None to keep it)"""
+        if "on" in want:
+            yaw = _quat_yaw(p[want["on"] + "_quat"])
+            axis = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+            goal = np.asarray(p[want["on"] + "_pos"]) + want["along"] * axis + [0, 0, want["up"]]
+            return goal, math.degrees(yaw) + want["turn"]
+        if "bring" in want:
+            return tcp + np.asarray(want["to"]) - np.asarray(p[want["bring"] + "_pos"]), want.get("yaw")
+        if "to" in want:
+            return np.asarray(want["to"], float), want.get("yaw")
+        return start + want.get("by", np.zeros(3)), None

@@ -1,0 +1,12 @@
+# ALOHA 2, a robot with two arms. Everything not named here is as in default.yaml:
+#   skydive run --config configs/aloha.yaml
+#   skydive ui --config configs/aloha.yaml model=panel scene=dual_lift
+base: default.yaml
+defaults:
+  arm: aloha
+  end_effector: aloha_gripper
+  scene: dual_handover     # dual_lift
+perception:
+  cameras: [front, top, gripper]      # gripper = the wrist camera of each arm
+run:
+  ui_cameras: [front, top, gripper]

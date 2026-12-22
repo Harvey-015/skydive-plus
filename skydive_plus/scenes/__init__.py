@@ -1,2 +1,2 @@
 from .base import Scene
-from . import tabletop, tasks  # noqa: F401
+from . import dual, tabletop, tasks  # noqa: F401
