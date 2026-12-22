@@ -310,6 +310,17 @@ def make_handler(app: App, bind_host: str = "127.0.0.1"):
                 return "Content-Type must be application/json"
             return None
 
+        def _discard_body(self) -> None:
+            """Read and drop the body of a refused request. Closing with unread data resets
+            the connection, and Windows then often drops the reply before it is read."""
+            self.close_connection = True
+            length = self.headers.get("Content-Length") or ""
+            try:
+                self.connection.settimeout(1)
+                self.rfile.read(min(int(length), 65536) if length.isdecimal() else 0)
+            except OSError:
+                pass                  # it never came: refuse anyway
+
         def do_GET(self):
             refusal = self._refusal()
             if refusal:
@@ -342,10 +353,11 @@ def make_handler(app: App, bind_host: str = "127.0.0.1"):
         def do_POST(self):
             refusal = self._refusal()
             if refusal:
-                self.close_connection = True      # the body is left unread
+                self._discard_body()
                 return self._json(403, {"error": refusal})
             path = self.path.split("?")[0]
             if not path.startswith("/api/"):
+                self._discard_body()
                 return self._json(404, {"error": "not found"})
             n = int(self.headers.get("Content-Length") or 0)
             try:

@@ -81,6 +81,8 @@
         <button id="clear-instruction" aria-label="use default task">恢复默认任务</button>
       </div>
       <div class="muted" style="margin-top:6px">当前指令：<span id="task">-</span></div>
+      <div id="who" hidden style="margin-top:8px; padding:8px 10px; border-radius:6px; background:#fff4d6; color:#6b4a00">
+        现在是 panel 模式：<b>发送指令后机械臂不会自己动</b>。要由 Claude、Skydive 或您看画面、按下面的按钮来完成，所以请把同样的话也告诉 Claude 或 Skydive。</div>
     </div>
 
     <div class="card" style="margin-top:14px">
@@ -211,6 +213,7 @@ async function poll() {
       `t=${S.live.t}s  夹爪尖端 [m]: ${S.live.tcp_pos_m.join(", ")}  夹爪: ${S.live.gripper}`;
   renderCams(S.cameras || []);
   renderLog(S.log || []);
+  $("who").hidden = !S.panel;
   const panelOn = S.panel && running;
   document.querySelectorAll("#pad button, #send-raw").forEach(b => b.disabled = !panelOn);
   $("start").disabled = running; $("stop").disabled = !running;
