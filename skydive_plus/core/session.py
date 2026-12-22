@@ -280,7 +280,7 @@ class Session:
         self._stop.clear()
         self.reset(seed)
         model_name = self.cfg["model"].get("model", self.cfg["model"]["type"])
-        self.recorder.start(self.cfg, {"model": str(model_name).replace("/", "_")})
+        self.recorder.start(self.cfg, {"model": str(model_name)})
         if viewer:
             self.sim.launch_viewer()
         self.status = {"state": "running", "mode": self.mode}
