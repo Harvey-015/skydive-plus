@@ -67,7 +67,7 @@
 - 夹爪相机：MuJoCo 后端给每种末端加一个跟着夹爪走的相机，名字是 `gripper`，任何模型都能用（`perception.cameras=[front,gripper]`）。
 - 思路窗口（`ui/static/thoughts.html`，地址 `/thoughts`，`GET /api/thoughts`、`GET /step/<编号>/<相机>.jpg`）：`Session.steps` 保留本次运行最近 200 步的画面、理由、动作、安全层修改和结果，新运行开始时清空。理由取自动作 JSON 的 `thought`；网页操作者用命令里的 `# 理由` 或 `POST /api/panel` 的 `thought` 提供，单独发送的 `# 理由` 附到下一个动作上，同时写进运行记录。
 - `POST /api/command`（短命令）、`GET /api/live`（页面高频读取的小状态）。`Session.halt()` 立即停住并清空排队的动作，运行不结束。
-- 预设：`run.mode=realtime`、最长 1800 秒、三个 640×480 画面。渲染慢的机器上，界面画面最多占四分之一时间，让机械臂优先。
+- 预设：`run.mode=realtime`、最长 1800 秒、三个 640×480 画面。渲染慢的机器上，界面画面最多占四分之一时间，让机械臂优先。每次动作做完和运行结束时，画面和读数一定同时更新（`Session._show_now`），所以操作者决定时看到的是最新画面。
 
 ## 已实现：双臂机器人
 - 配置：`arm` 的 `type: multi`（`arms/base.py` 的 `MultiArm`）由若干普通手臂组成，`common` 是共同字段，`arms` 按名字写不同处，字符串里的 `{arm}` 换成手臂名。末端配置只写一份，每只手臂各用一个。`configs/aloha.yaml` 是完整的运行配置（运行配置可用 `base:` 只写和另一个文件的不同处）。代码不认识 ALOHA 这个名字；测试里用两只 PiPER 验证过同一套代码。

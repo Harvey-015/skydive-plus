@@ -127,7 +127,6 @@ class App:
                         self.summary = self.session.run(seed=arg)
                     finally:
                         self.busy.clear()
-                    self.session._render_ui(force=True)
             except Exception as e:
                 traceback.print_exc()
                 self.error = f"{cmd} failed: {e}"
