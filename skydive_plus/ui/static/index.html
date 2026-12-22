@@ -215,9 +215,15 @@ async function loadOptions() {
   optionsLoaded = true;
 }
 
+// Show the server's value only when that changed, so a choice that is not sent yet stays.
+function follow(el, v) {
+  if (!el || v == null || el.dataset.server === v) return;
+  el.dataset.server = el.value = v;
+}
+
 function syncModules(sel) {
-  if (!optionsLoaded || document.activeElement?.dataset?.group) return;
-  for (const [g, v] of Object.entries(sel || {})) { const el = $("mod-" + g); if (el) el.value = v; }
+  if (!optionsLoaded) return;
+  for (const [g, v] of Object.entries(sel || {})) follow($("mod-" + g), v);
 }
 
 async function poll() {
@@ -233,7 +239,7 @@ async function poll() {
   $("mode").textContent = S.mode ?? "-";
   $("decisions").textContent = S.decisions ?? 0;
   $("task").textContent = S.task ?? "-";
-  if (document.activeElement !== $("run-mode") && S.mode) $("run-mode").value = S.mode;
+  follow($("run-mode"), S.mode);
   const arms = (S.live && S.live.arms) || {"": S.live || {}};
   if (S.live) $("live").innerHTML = `t=${esc(S.live.t)}s` + Object.entries(arms).filter(([, a]) => a.tcp_pos_m).map(([n, a]) =>
       `${n ? "<br>" + esc(ARM_NAMES[n] || n) : ""}  夹爪尖端 [m]: ${esc(a.tcp_pos_m.join(", "))}  夹爪: ${esc(a.gripper)}`).join("");
