@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import http.client
+import select
 import socket
 import threading
 from http.server import ThreadingHTTPServer
@@ -74,3 +75,27 @@ def test_script_without_origin_works(server):
     app, port = server
     assert request(port) == 200
     assert app.commands == [("configure", {})]
+
+
+@pytest.mark.parametrize("path, origin, status", [("/api/configure", "http://attacker.example", b"403"),
+                                                  ("/nowhere", None, b"404")])
+def test_refusal_reads_the_body_before_it_closes(server, path, origin, status):
+    """Clients send the body after the headers. If the connection is already closed when it
+    comes, it is reset, and Windows then often drops the reply before the client reads it."""
+    app, port = server
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                  f"Origin: {origin or f'http://127.0.0.1:{port}'}\r\n"
+                  "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n".encode())
+        assert select.select([s], [], [], 0.3)[0] == [], "answered and closed without the body"
+        s.sendall(b"{}")
+        assert s.recv(4096).split()[1] == status
+    assert app.commands == []
+
+
+def test_refusal_does_not_wait_for_a_body_that_never_comes(server):
+    app, port = server
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(b"POST /api/configure HTTP/1.1\r\nHost: attacker.example\r\nContent-Length: 50\r\n\r\n")
+        assert s.recv(4096).split()[1] == b"403"
+    assert app.commands == []

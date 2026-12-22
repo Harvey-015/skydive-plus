@@ -18,6 +18,7 @@
   #state.ok { background:#14803a; color:#fff; }
   #state.bad { background:#fbdcd9; color:#a3211a; }
   #task { flex:1 1 300px; font-weight:600; }
+  #who { background:#fff4d6; color:#6b4a00; border-radius:8px; padding:4px 14px; font-size:14px; }
   #cams { flex:1 1 0; min-height:0; display:flex; gap:8px; justify-content:center; align-items:center; container-type:size; }
   .cam { position:relative; aspect-ratio:4/3; width:min((100cqw - 8px * (var(--n) - 1)) / var(--n), 100cqh * 4 / 3); background:#222; border-radius:8px; overflow:hidden; }
   .cam img, .cam svg { position:absolute; inset:0; width:100%; height:100%; }
@@ -61,6 +62,8 @@
   <button id="thoughts" aria-label="open the reasoning window">思路窗口</button>
   <button id="help" aria-label="instructions for Skydive">给 Skydive 的说明</button>
 </div>
+
+<div id="who">这个页面不会自己思考：任务要由 Skydive（或人）看画面、按按钮来完成。想让它做事，请在 ChatGPT 里告诉 Skydive；下面的输入框只认动作命令。</div>
 
 <div id="cams"></div>
 
