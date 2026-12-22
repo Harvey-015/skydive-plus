@@ -60,6 +60,14 @@
 - 触觉：`finger_contact` 传感器增加每根手指各自的力（`finger_forces_N`）。
 - 微调导出 `sft_jsonl` 补了测试（只保留成功回合、跳过出错决策、图片路径有效、命令行 `skydive export`）。
 
+## 已实现：Skydive 操控页（`skydive ui --skydive`）
+- 前提：Skydive 没有 API，官方说明里它的操作方式是看实时屏幕、点击和打字。所以接入方式是网页，不是模型适配器；模型仍是 `panel`，每次操作都走同样的解析、安全层和执行层。
+- `ui/static/skydive.html`（地址 `/skydive`）：一屏不滚动。按钮、快捷键和命令框都发同一种短命令，由 `ui/commands.py` 解析成 `ee_delta` 动作；有一处看不懂就整条不执行，并显示原因。超过 10 cm 的移动自动拆开，速度 15 cm/s。
+- 画面辅助线（`Session._guides`、`sim.project`）：每个仿真画面左下角标出 +X、+Y、+Z 的方向，夹爪正下方的桌面上画一个臂长 5 cm 的十字。只用机械臂自身位置计算，不泄露物体真值。真实摄像头没有标定，不画。
+- 夹爪相机：MuJoCo 后端给每种末端加一个跟着夹爪走的相机，名字是 `gripper`，任何模型都能用（`perception.cameras=[front,gripper]`）。
+- `POST /api/command`（短命令）、`GET /api/live`（页面高频读取的小状态）。`Session.halt()` 立即停住并清空排队的动作，运行不结束。
+- 预设：`run.mode=realtime`、最长 1800 秒、三个 640×480 画面。渲染慢的机器上，界面画面最多占四分之一时间，让机械臂优先。
+
 ## 尚未实施的设计（2026-12-21 确认）
 要点：
 

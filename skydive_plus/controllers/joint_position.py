@@ -27,6 +27,9 @@ class JointPosition(Controller):
         if goal.gripper is not None:
             sim.set_gripper(goal.gripper)
 
+    def hold(self, sim):
+        self.set_goal(JointGoal(q=self.q.copy(), duration=0.0), sim)
+
     def busy(self):
         return self._goal is not None and self._t < self._goal.duration
 

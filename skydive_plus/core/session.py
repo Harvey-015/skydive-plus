@@ -39,6 +39,7 @@ class Session:
         self.rt_factor = float(run.get("realtime_factor", 1.0))
         self.ui_cameras = list(run.get("ui_cameras", ["front", "side"]))
         self.ui_fps = float(run.get("ui_fps", 15))
+        self.ui_size = tuple(run.get("ui_size", (480, 360)))
         self.seed = run.get("seed", 0)
 
         self.arm = build("arm", cfg["arm"])
@@ -62,6 +63,10 @@ class Session:
         self.status: dict[str, Any] = {"state": "idle"}
         self.log: deque[dict] = deque(maxlen=200)
         self.ui_frames: dict[str, bytes] = {}
+        self._next_ui = 0.0
+        self.goals: deque = deque()
+        self._halt = threading.Event()
+        self.notes: list[str] = []        # what the safety layer changed in the last decision
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.task = self.scene.task
@@ -91,7 +96,9 @@ class Session:
         self.model.reset()
         self.prompt.reset(task=self.task, scene=self.scene.describe(), robot=self._robot_text(),
                           action_format=self.action_space.instructions())
-        self.goals: deque = deque()
+        self.goals.clear()
+        self._halt.clear()
+        self.notes = []
         self.feedback: list[str] = []
         self.decisions = 0
         self.latencies: list[float] = []
@@ -120,6 +127,18 @@ class Session:
         if interrupt:
             interrupt()        # e.g. a human model waiting for a button press
 
+    def halt(self):
+        """Stop the motion now and forget what was queued; the run goes on."""
+        clear = getattr(self.model, "clear", None)
+        if clear:
+            clear()
+        self._halt.set()
+
+    def pending(self) -> int:
+        """Motions still to be finished, including button presses not looked at yet."""
+        inbox = getattr(self.model, "inbox", None)
+        return (inbox.qsize() if inbox else 0) + len(self.goals) + int(self.controller.busy())
+
     def close(self):
         """Release the renderer, viewer, camera and compute (e.g. an SSH tunnel)."""
         self.perception.close()
@@ -130,9 +149,8 @@ class Session:
         if not self.ui_cameras:
             return
         now = time.monotonic()
-        if not force and now - getattr(self, "_last_ui", 0) < 1.0 / self.ui_fps:
+        if not force and now < self._next_ui:
             return
-        self._last_ui = now
         from PIL import Image
         frames = {}
         for cam in self.ui_cameras:
@@ -141,17 +159,42 @@ class Session:
                 if img is None:
                     continue
             else:
-                img = self.sim.render(cam, 480, 360)
+                img = self.sim.render(cam, *self.ui_size)
             buf = io.BytesIO()
             Image.fromarray(img).save(buf, format="JPEG", quality=75)
             frames[cam] = buf.getvalue()
         self.ui_frames = frames
+        # where rendering is slow (no GPU) the live view gets at most a quarter of the time
+        after = time.monotonic()
+        self._next_ui = max(now + 1.0 / self.ui_fps, after + 3 * (after - now))
         self._update_live()
 
     def _update_live(self):
         p, _ = self.sim.tcp_pose()
         self.live = {"t": round(self.sim.time, 2), "tcp_pos_m": [round(float(v), 3) for v in p],
-                     "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open"}
+                     "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open",
+                     "guides": self._guides(p)}
+        for s in self.sensors:
+            if "touching" in (r := s.read(self.sim)):
+                self.live["touching"] = r["touching"]
+
+    def _guides(self, tip) -> dict:
+        """Drawing aids per simulated camera: where the gripper tip is, a cross with 5 cm arms
+        on the table right below it, and which way +x, +y, +z point in that picture."""
+        out = {}
+        aspect = self.ui_size[0] / self.ui_size[1]
+        for cam in self.ui_cameras:
+            if cam in self.perception.names:
+                continue
+            at = self.sim.project(cam, tip, aspect)
+            ground = np.array([tip[0], tip[1], 0.0])
+            cross = [self.sim.project(cam, ground + d, aspect)
+                     for d in ([0, 0, 0], [-0.05, 0, 0], [0.05, 0, 0], [0, -0.05, 0], [0, 0.05, 0])]
+            ends = [self.sim.project(cam, np.asarray(tip) + d, aspect) for d in np.eye(3) * 0.05]
+            if at and all(cross) and all(ends):
+                out[cam] = {"tip": np.round(at, 4).tolist(), "cross": np.round(cross, 4).tolist(),
+                            "axes": [np.round(np.subtract(e, at), 4).tolist() for e in ends]}
+        return out
 
     def _record_video(self):
         cam = self.recorder.wants_frame(self.sim.time)
@@ -186,10 +229,12 @@ class Session:
         self.decisions += 1
         self.latencies.append(d.latency)
         safe = []
+        self.notes = []
         ref = self.controller.reference(self.sim)
         for g in d.goals:
             g, notes = self.safety.filter(g, ref, self.sim)
             self.feedback += notes
+            self.notes += notes
             if g is not None:
                 safe.append(g)
                 ref = {**ref, "pos": getattr(g, "pos", ref.get("pos")), "yaw": getattr(g, "yaw", ref.get("yaw"))}
@@ -209,6 +254,10 @@ class Session:
     def _control_tick(self):
         dt = 1.0 / self.control_hz
         with self._lock:
+            if self._halt.is_set():
+                self._halt.clear()
+                self.goals.clear()
+                self.controller.hold(self.sim)
             if not self.controller.busy() and self.goals:
                 self.controller.set_goal(self.goals.popleft(), self.sim)
         self.controller.update(self.sim, dt)

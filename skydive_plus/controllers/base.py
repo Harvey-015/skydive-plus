@@ -22,6 +22,9 @@ class Controller(ABC):
     def reference(self, sim) -> dict[str, Any]:
         """Currently commanded target; action spaces apply deltas to this."""
 
+    def hold(self, sim) -> None:
+        """Give up the current goal and stay at the target commanded right now."""
+
     def busy(self) -> bool:
         """True while the current goal's duration has not elapsed."""
         return False
