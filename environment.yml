@@ -1,0 +1,8 @@
+# conda env create -f environment.yml && conda activate skydive-plus
+name: skydive-plus
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -e .[dev]

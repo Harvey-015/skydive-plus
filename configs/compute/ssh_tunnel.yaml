@@ -1,0 +1,8 @@
+# School GPU server over SSH. Start the model server there first, e.g.
+#   vllm serve Qwen/Qwen2.5-VL-7B-Instruct --port 8000
+# Use with an OpenAI-compatible model config: compute=ssh_tunnel model=remote_gpu
+type: ssh_tunnel
+host: YOUR-SERVER          # hostname, or an alias from ~/.ssh/config
+user: null                 # null = take it from ~/.ssh/config
+remote_port: 8000
+local_port: 8000

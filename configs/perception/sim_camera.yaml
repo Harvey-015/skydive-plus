@@ -1,0 +1,4 @@
+type: sim_camera
+cameras: [front, side]
+width: 320
+height: 240

@@ -1,0 +1,1 @@
+type: scripted   # ground-truth oracle, no API key; for tests and as a baseline

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>skydive-plus</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2433; --muted:#5d6678; --line:#d9dde5;
+          --accent:#2457d6; --ok:#1d8a4e; --bad:#c23b33; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:var(--card);
+           border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  .pill { padding:3px 10px; border-radius:999px; background:#e8ecf5; font-size:13px; }
+  .pill.run { background:#dff3e7; color:var(--ok); }
+  .pill.err { background:#fbe3e1; color:var(--bad); }
+  main { display:grid; grid-template-columns: minmax(0,1.5fr) minmax(340px,1fr); gap:14px; padding:14px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card h2 { font-size:14px; margin:0 0 8px; color:var(--muted); font-weight:600; }
+  .cams { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px,1fr)); gap:10px; }
+  .cam figure { margin:0; }
+  .cam img { width:100%; aspect-ratio:4/3; background:#222; border-radius:6px; display:block; }
+  .cam figcaption { font-size:12px; color:var(--muted); margin-top:3px; }
+  textarea, input, select { font:inherit; border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  textarea { width:100%; min-height:62px; resize:vertical; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; padding:8px 12px; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { background:var(--bad); color:#fff; border-color:var(--bad); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  .pad { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; margin-top:8px; }
+  .pad button { min-height:64px; font-size:17px; font-weight:600; }
+  .pad .blank { visibility:hidden; }
+  .muted { color:var(--muted); font-size:13px; }
+  .live { font-family: ui-monospace, Consolas, monospace; font-size:13px; }
+  #log { max-height:420px; overflow:auto; }
+  .entry { border-top:1px solid var(--line); padding:6px 0; font-size:13px; }
+  .entry:first-child { border-top:none; }
+  .entry .err { color:var(--bad); }
+  .entry pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f9; padding:6px; border-radius:6px; margin:4px 0 0; }
+  .modules { display:grid; grid-template-columns: max-content 1fr; gap:6px 10px; align-items:center; }
+  #msg { min-height:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>skydive-plus</h1>
+  <span id="state" class="pill">连接中…</span>
+  <span class="muted">模型：<b id="model">-</b></span>
+  <span class="muted">模式：<b id="mode">-</b></span>
+  <span class="muted">决策次数：<b id="decisions">0</b></span>
+  <span id="msg" class="muted"></span>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>实时画面</h2>
+      <div id="cams" class="cams"></div>
+      <div class="live" id="live"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>决策日志（最新在上；展开可看模型这一轮收到的提示词）</h2>
+      <div id="log"><div class="muted">还没有决策。</div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>指令（自然语言，运行中也可以改）</h2>
+      <textarea id="instruction" aria-label="instruction" placeholder="例如：抓起红色方块 / 把夹爪移到蓝色方块上方 / 把绿色方块推到右边"></textarea>
+      <div class="row">
+        <button id="send-instruction" class="primary" aria-label="send instruction">发送指令</button>
+        <button id="clear-instruction" aria-label="use default task">恢复默认任务</button>
+      </div>
+      <div class="muted" style="margin-top:6px">当前指令：<span id="task">-</span></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>运行</h2>
+      <div class="row">
+        <button id="start" class="primary" aria-label="start">▶ 开始</button>
+        <button id="stop" class="danger" aria-label="stop">■ 停止</button>
+        <button id="reset" aria-label="reset">↺ 重置场景</button>
+        <select id="run-mode" aria-label="timing mode">
+          <option value="sync">同步（模型思考时仿真暂停）</option>
+          <option value="realtime">实时（仿真不等模型）</option>
+        </select>
+      </div>
+      <div id="summary" class="muted" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>控制面板（模型选 panel 时可用：人、Skydive 或 Claude 电脑操控都能按）</h2>
+      <div class="row">
+        <span class="muted">每步距离</span>
+        <select id="step" aria-label="step size">
+          <option value="1">1 cm</option><option value="2">2 cm</option>
+          <option value="5" selected>5 cm</option><option value="10">10 cm</option>
+        </select>
+        <span class="muted">先按“开始”。坐标：+X 远离底座，+Y 机器人左侧，+Z 向上</span>
+      </div>
+      <div class="pad" id="pad">
+        <button data-rot="15" aria-label="rotate left">⟲ 左转 15°</button>
+        <button data-move="1,0,0" aria-label="forward +X">↑ 前 +X</button>
+        <button data-rot="-15" aria-label="rotate right">⟳ 右转 15°</button>
+        <button data-move="0,1,0" aria-label="left +Y">← 左 +Y</button>
+        <button data-move="0,0,0" class="blank" tabindex="-1" aria-hidden="true"></button>
+        <button data-move="0,-1,0" aria-label="right -Y">→ 右 −Y</button>
+        <button data-move="0,0,1" aria-label="up +Z">⤒ 上 +Z</button>
+        <button data-move="-1,0,0" aria-label="back -X">↓ 后 −X</button>
+        <button data-move="0,0,-1" aria-label="down -Z">⤓ 下 −Z</button>
+        <button data-grip="open" aria-label="open gripper">✋ 张开夹爪</button>
+        <button data-grip="close" aria-label="close gripper">✊ 闭合夹爪</button>
+        <button data-done="1" aria-label="done">✔ 完成</button>
+      </div>
+      <details style="margin-top:10px">
+        <summary class="muted">直接输入动作 JSON</summary>
+        <textarea id="raw" aria-label="raw action json">{"thought": "", "actions": [{"move": [0, 0, -2], "rotate": 0, "gripper": "keep", "duration": 0.5}], "done": false}</textarea>
+        <div class="row"><button id="send-raw" aria-label="send raw action">发送</button></div>
+      </details>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>模块切换（停止后才能切换；会重建场景）</h2>
+      <div class="modules" id="modules"></div>
+      <div class="row">
+        <input id="extra" aria-label="extra overrides" placeholder="其他覆盖，如 run.max_time=120" style="flex:1">
+        <button id="apply" aria-label="apply modules">应用</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let S = {}, camsShown = "", lastLogKey = "";
+
+async function post(cmd, body = {}) {
+  const r = await fetch("/api/" + cmd, {method: "POST", headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  $("msg").textContent = r.ok ? "" : (j.error || ("错误 " + r.status));
+  setTimeout(poll, 100);
+  return r.ok;
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+
+function renderCams(cams) {
+  const key = cams.join(",");
+  if (key === camsShown) return;
+  camsShown = key;
+  $("cams").innerHTML = cams.map(c => `<div class="cam"><figure><img id="cam-${esc(c)}" alt="camera ${esc(c)}"><figcaption>${esc(c)}</figcaption></figure></div>`).join("");
+}
+
+function renderLog(log) {
+  const key = log.length + ":" + (log.length ? log[log.length - 1].t : "");
+  if (key === lastLogKey) return;
+  lastLogKey = key;
+  if (!log.length) { $("log").innerHTML = '<div class="muted">还没有决策。</div>'; return; }
+  $("log").innerHTML = log.slice().reverse().map(e => `
+    <div class="entry">
+      <b>t=${esc(e.t)}s</b> <span class="muted">用时 ${esc(e.latency)}s</span>
+      ${e.thought ? " · " + esc(e.thought) : ""} ${e.done ? " · <b>完成</b>" : ""}
+      ${e.error ? `<div class="err">${esc(e.error)}</div>` : ""}
+      <details><summary class="muted">模型输出</summary><pre>${esc(e.raw)}</pre></details>
+      <details><summary class="muted">这一轮的提示词</summary><pre class="prompt">${esc(e.prompt_text)}</pre></details>
+    </div>`).join("");
+}
+
+let optionsLoaded = false;
+async function loadOptions() {
+  const opts = await (await fetch("/api/options")).json();
+  $("modules").innerHTML = Object.entries(opts).map(([g, names]) =>
+    `<label for="mod-${g}">${g}</label><select id="mod-${g}" data-group="${g}" aria-label="${g}">${
+      names.map(n => `<option>${esc(n)}</option>`).join("")}</select>`).join("");
+  optionsLoaded = true;
+}
+
+function syncModules(sel) {
+  if (!optionsLoaded || document.activeElement?.dataset?.group) return;
+  for (const [g, v] of Object.entries(sel || {})) { const el = $("mod-" + g); if (el) el.value = v; }
+}
+
+async function poll() {
+  try {
+    S = await (await fetch("/api/state")).json();
+  } catch { $("state").textContent = "未连接"; $("state").className = "pill err"; return; }
+  const running = S.running, thinking = S.status && S.status.thinking;
+  $("state").textContent = S.error ? "出错" : running ? (thinking ? (S.panel ? "等待面板操作" : "模型思考中") : "运行中") : "空闲";
+  $("state").className = "pill " + (S.error ? "err" : running ? "run" : "");
+  if (S.error) $("msg").textContent = S.error;
+  const picked = S.selection && S.selection.model;
+  $("model").textContent = picked ? (S.model && S.model !== picked ? `${picked}（${S.model}）` : picked) : (S.model ?? "-");
+  $("mode").textContent = S.mode ?? "-";
+  $("decisions").textContent = S.decisions ?? 0;
+  $("task").textContent = S.task ?? "-";
+  if (document.activeElement !== $("run-mode") && S.mode) $("run-mode").value = S.mode;
+  if (S.live && S.live.tcp_pos_m) $("live").textContent =
+      `t=${S.live.t}s  夹爪尖端 [m]: ${S.live.tcp_pos_m.join(", ")}  夹爪: ${S.live.gripper}`;
+  renderCams(S.cameras || []);
+  renderLog(S.log || []);
+  const panelOn = S.panel && running;
+  document.querySelectorAll("#pad button, #send-raw").forEach(b => b.disabled = !panelOn);
+  $("start").disabled = running; $("stop").disabled = !running;
+  $("reset").disabled = running; $("apply").disabled = running;
+  syncModules(S.selection);
+  const sm = S.summary;
+  $("summary").textContent = sm ? `上次结果：${sm.reason}，成功：${sm.success === null ? "（自定义指令，无自动判定）" : sm.success ? "是" : "否"}，仿真 ${sm.sim_time}s，决策 ${sm.decisions} 次` : "";
+}
+
+function refreshFrames() {
+  for (const c of (S.cameras || [])) {
+    const img = $("cam-" + c);
+    if (img && img.complete) img.src = `/frame/${c}.jpg?ts=${Date.now()}`;
+  }
+}
+
+$("send-instruction").onclick = () => post("instruction", {text: $("instruction").value});
+$("clear-instruction").onclick = () => { $("instruction").value = ""; post("instruction", {text: ""}); };
+$("start").onclick = () => post("start", {mode: $("run-mode").value});
+$("stop").onclick = () => post("stop");
+$("reset").onclick = () => post("reset");
+$("send-raw").onclick = () => post("panel", {raw: $("raw").value});
+document.querySelectorAll("#pad button").forEach(b => b.onclick = () => {
+  const step = parseFloat($("step").value);
+  if (b.dataset.move) post("panel", {move: b.dataset.move.split(",").map(v => +v * step)});
+  else if (b.dataset.rot) post("panel", {rotate: +b.dataset.rot});
+  else if (b.dataset.grip) post("panel", {gripper: b.dataset.grip, duration: 0.8});
+  else if (b.dataset.done) post("panel", {done: true});
+});
+$("apply").onclick = () => {
+  const ovs = [...document.querySelectorAll("#modules select")].map(s => `${s.dataset.group}=${s.value}`);
+  for (const x of $("extra").value.split(/\s+/)) if (x.includes("=")) ovs.push(x);
+  post("configure", {overrides: ovs});
+};
+
+loadOptions().then(poll);
+setInterval(poll, 500);
+setInterval(refreshFrames, 100);
+</script>
+</body>

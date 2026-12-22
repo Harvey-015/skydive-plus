@@ -1,0 +1,4 @@
+type: openai              # OpenAI Responses API, needs OPENAI_API_KEY
+model: gpt-5              # any vision model your account has
+reasoning_effort: low
+image_detail: low

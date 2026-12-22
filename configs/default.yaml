@@ -1,0 +1,34 @@
+# One file = one experiment. Every module is picked by name from configs/<group>/<name>.yaml
+# and can be swapped on the command line, e.g.
+#   skydive run model=claude arm=piper end_effector=piper_gripper
+#   skydive run controller=direct safety=none run.mode=realtime
+defaults:
+  model: scripted          # gpt / claude / qwen / remote_gpu / local_ollama / panel
+  arm: franka              # ur5e / piper
+  end_effector: franka_hand
+  sim: mujoco
+  scene: tabletop_pick
+  perception: sim_camera   # webcam
+  action_space: ee_delta   # joint_delta
+  controller: diff_ik      # direct (pass-through) / joint_position
+  safety: workspace        # none
+  compute: local           # remote_url / ssh_tunnel
+
+sensors:
+  - {type: joint_state}
+  - {type: finger_contact}
+
+prompt: {type: default, history: 6}
+recorder: {type: episode_dir, root: runs, video: true, video_camera: front}
+
+run:
+  mode: sync               # sync: sim pauses while the model thinks; realtime: it keeps going
+  pipelined: false         # realtime only: the model looks again while the last chunk still runs
+  control_hz: 100          # execution layer rate
+  realtime_factor: 1.0     # pacing when a window or UI is open; 0 = as fast as possible
+  max_time: 60             # sim seconds
+  max_decisions: 150
+  stop_on_success: true
+  seed: 0
+  ui_cameras: [front, side]
+  ui_fps: 15

@@ -1,0 +1,2 @@
+type: mujoco
+timestep: 0.002

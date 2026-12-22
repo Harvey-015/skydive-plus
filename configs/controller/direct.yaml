@@ -1,0 +1,3 @@
+# Pass-through: the model's target is applied at once, no smoothing.
+type: diff_ik
+interpolate: false

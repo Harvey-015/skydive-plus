@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]   # SPDX license field
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skydive-plus"
+version = "0.1.0"
+description = "Plug-and-play platform where general LLMs directly control robot arms in real time"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "pyyaml>=6", "pillow>=10"]
+
+[project.optional-dependencies]
+sim = ["mujoco>=3.3"]
+models = ["openai>=1.40", "anthropic>=0.40"]
+video = ["imageio>=2.34", "imageio-ffmpeg>=0.5"]
+camera = ["opencv-python-headless>=4.8"]   # real USB camera or video file as camera
+dev = ["pytest>=8", "mujoco>=3.3", "imageio>=2.34", "imageio-ffmpeg>=0.5", "opencv-python-headless>=4.8", "openai>=1.40", "anthropic>=0.40"]
+
+[project.scripts]
+skydive = "skydive_plus.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["skydive_plus*"]
+
+[tool.setuptools.package-data]
+"skydive_plus.prompts" = ["templates/*.md"]
+"skydive_plus.ui" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

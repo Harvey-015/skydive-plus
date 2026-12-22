@@ -1,0 +1,4 @@
+# Runs on your own GPU (RTX 3060 12GB fits ~7B VLMs). `ollama pull qwen2.5vl:7b`
+type: openai_compatible
+base_url: http://localhost:11434/v1
+model: qwen2.5vl:7b

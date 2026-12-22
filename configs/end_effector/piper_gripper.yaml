@@ -1,0 +1,10 @@
+type: mjcf
+description: PiPER built-in parallel gripper (7 cm stroke)
+mjcf: null              # already part of the arm model
+root_body: null
+tcp_body: link6
+actuators: [gripper]
+open_ctrl: [0.035]
+close_ctrl: [0.0]
+tcp_pos: [0, 0, 0.14]
+contact_bodies: [link7, link8]

@@ -1,0 +1,332 @@
+"""The control loop that ties all modules together.
+
+Two timing modes (config ``run.mode``):
+
+* ``realtime`` - physics runs at wall-clock speed in its own thread; the model thinks in a
+  second thread on the newest frame and its answer is applied as soon as it arrives
+  (``pipelined: true`` lets the model look again while the previous chunk still runs).
+  This is the Skydive-style "see -> act -> see" loop; slow models make the robot wait,
+  exactly as on real hardware.
+* ``sync`` - the simulation pauses while the model thinks. Deterministic and fair for
+  comparing slow and fast models.
+"""
+from __future__ import annotations
+
+import io
+import math
+import threading
+import time
+import traceback
+from collections import deque
+from typing import Any
+
+import numpy as np
+
+from .registry import build
+from .types import Decision, Observation
+
+
+class Session:
+    def __init__(self, cfg: dict[str, Any]):
+        self.cfg = cfg
+        run = cfg.get("run", {})
+        self.mode = run.get("mode", "sync")
+        self.control_hz = float(run.get("control_hz", 100))
+        self.max_time = float(run.get("max_time", 60))
+        self.max_decisions = int(run.get("max_decisions", 200))
+        self.stop_on_success = bool(run.get("stop_on_success", True))
+        self.pipelined = bool(run.get("pipelined", False))
+        self.rt_factor = float(run.get("realtime_factor", 1.0))
+        self.ui_cameras = list(run.get("ui_cameras", ["front", "side"]))
+        self.ui_fps = float(run.get("ui_fps", 15))
+        self.seed = run.get("seed", 0)
+
+        self.arm = build("arm", cfg["arm"])
+        self.ee = build("end_effector", cfg["end_effector"])
+        self.scene = build("scene", cfg["scene"])
+        self.sim = build("sim", cfg["sim"])
+        self.sim.load(self.arm, self.ee, self.scene)
+        self.perception = build("perception", cfg["perception"])
+        if self.ui_cameras:                 # a real camera is always shown in the UI
+            self.ui_cameras += [n for n in self.perception.names if n not in self.ui_cameras]
+        self.sensors = [build("sensor", s) for s in cfg.get("sensors", [])]
+        self.action_space = build("action_space", cfg["action_space"])
+        self.controller = build("controller", cfg["controller"])
+        self.safety = build("safety", cfg.get("safety") or {"type": "none"})
+        self.prompt = build("prompt", cfg.get("prompt") or {"type": "default"})
+        self.recorder = build("recorder", cfg.get("recorder") or {"type": "none"})
+        self.compute = build("compute", cfg.get("compute") or {"type": "local"})
+        self.compute.start()
+        self.model = build("model", self.compute.configure_model(cfg["model"]))
+
+        self.status: dict[str, Any] = {"state": "idle"}
+        self.log: deque[dict] = deque(maxlen=200)
+        self.ui_frames: dict[str, bytes] = {}
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.task = self.scene.task
+        self.custom_task = False
+        self.live: dict[str, Any] = {}
+
+    # ------------------------------------------------------------------ helpers
+    def _robot_text(self) -> str:
+        return f"{self.arm.description or self.cfg['arm'].get('mjcf')} with {self.ee.description or 'tool'}"
+
+    def observe(self) -> Observation:
+        self._update_live()       # the UI shows exactly what the model is about to see
+        p, R = self.sim.tcp_pose()
+        tcp_yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
+        state = {"tcp_pos_m": [round(float(v), 4) for v in p],
+                 "tcp_yaw_deg": round(tcp_yaw, 1),
+                 "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open"}
+        sensors = {}
+        for s in self.sensors:
+            sensors.update(s.read(self.sim))
+        return Observation(t=self.sim.time, images=self.perception.capture(self.sim), state=state,
+                           sensors=sensors, privileged=self.scene.privileged(self.sim), task=self.task)
+
+    def reset(self, seed: int | None = None):
+        self.sim.reset(self.seed if seed is None else seed)
+        self.controller.reset(self.sim)
+        self.model.reset()
+        self.prompt.reset(task=self.task, scene=self.scene.describe(), robot=self._robot_text(),
+                          action_format=self.action_space.instructions())
+        self.goals: deque = deque()
+        self.feedback: list[str] = []
+        self.decisions = 0
+        self.latencies: list[float] = []
+        self.parse_errors = 0
+        self.done_flag = False
+        self._render_ui(force=True)
+
+    def set_task(self, text: str | None) -> None:
+        """Change the instruction, also in the middle of a run (natural-language control).
+
+        An empty text goes back to the scene's own task. With any other text the scene's
+        success check is switched off, because only the scene's own task has one; the run
+        then ends when the model says done, on the limits, or when stopped."""
+        text = (text or "").strip()
+        new = text or self.scene.task
+        if new == self.task:
+            return
+        self.task = new
+        self.custom_task = new != self.scene.task
+        if self.status.get("state") == "running":
+            self.feedback.append(f"the operator changed the instruction to: {new}")
+
+    def stop(self):
+        self._stop.set()
+        interrupt = getattr(self.model, "interrupt", None)
+        if interrupt:
+            interrupt()        # e.g. a human model waiting for a button press
+
+    def close(self):
+        """Release the renderer, viewer, camera and compute (e.g. an SSH tunnel)."""
+        self.perception.close()
+        self.sim.close()
+        self.compute.stop()
+
+    def _render_ui(self, force=False):
+        if not self.ui_cameras:
+            return
+        now = time.monotonic()
+        if not force and now - getattr(self, "_last_ui", 0) < 1.0 / self.ui_fps:
+            return
+        self._last_ui = now
+        from PIL import Image
+        frames = {}
+        for cam in self.ui_cameras:
+            if cam in self.perception.names:          # real camera: its newest frame
+                img = self.perception.latest(cam)
+                if img is None:
+                    continue
+            else:
+                img = self.sim.render(cam, 480, 360)
+            buf = io.BytesIO()
+            Image.fromarray(img).save(buf, format="JPEG", quality=75)
+            frames[cam] = buf.getvalue()
+        self.ui_frames = frames
+        self._update_live()
+
+    def _update_live(self):
+        p, _ = self.sim.tcp_pose()
+        self.live = {"t": round(self.sim.time, 2), "tcp_pos_m": [round(float(v), 3) for v in p],
+                     "gripper": "closed" if self.sim.gripper_cmd() > 0.5 else "open"}
+
+    def _record_video(self):
+        cam = self.recorder.wants_frame(self.sim.time)
+        if cam:
+            self.recorder.frame(self.sim.time, {cam: self.sim.render(cam, 480, 360)})
+
+    # ------------------------------------------------------------------ brain
+    def think(self, obs: Observation) -> Decision:
+        prompt = self.prompt.build(obs, self.feedback)
+        self._last_prompt_text = prompt.turns[-1].text
+        self.feedback = []
+        t0 = time.monotonic()
+        try:
+            raw, usage = self.model.act(prompt, obs)
+        except InterruptedError:
+            return Decision(raw="", goals=[], error="stopped", latency=time.monotonic() - t0)
+        except Exception as e:  # API down, refusal, timeout: robot holds still
+            traceback.print_exc()
+            return Decision(raw="", goals=[], error=f"model error: {e}", latency=time.monotonic() - t0)
+        latency = time.monotonic() - t0
+        self.prompt.record(raw)
+        try:
+            ref = self.controller.reference(self.sim)
+            goals, done, thought = self.action_space.parse(raw, ref)
+            return Decision(raw=raw, goals=goals, done=done, thought=thought, latency=latency, usage=usage)
+        except Exception as e:
+            self.parse_errors += 1
+            self.feedback.append(f"your last reply could not be parsed ({e}); follow the JSON format")
+            return Decision(raw=raw, goals=[], error=f"parse error: {e}", latency=latency, usage=usage)
+
+    def _apply(self, d: Decision, obs: Observation, prompt_text: str):
+        self.decisions += 1
+        self.latencies.append(d.latency)
+        safe = []
+        ref = self.controller.reference(self.sim)
+        for g in d.goals:
+            g, notes = self.safety.filter(g, ref, self.sim)
+            self.feedback += notes
+            if g is not None:
+                safe.append(g)
+                ref = {**ref, "pos": getattr(g, "pos", ref.get("pos")), "yaw": getattr(g, "yaw", ref.get("yaw"))}
+        with self._lock:
+            if self.pipelined:
+                self.goals.clear()      # newest decision wins
+            self.goals.extend(safe)
+        self.done_flag = d.done
+        entry = {"t": round(obs.t, 3), "latency": round(d.latency, 3), "thought": d.thought,
+                 "raw": d.raw, "error": d.error, "n_goals": len(safe), "done": d.done,
+                 "state": obs.state, "sensors": obs.sensors, "usage": d.usage,
+                 "prompt_text": prompt_text}
+        self.log.append(entry)
+        self.recorder.decision(entry, obs.images)
+
+    # ------------------------------------------------------------------ physics
+    def _control_tick(self):
+        dt = 1.0 / self.control_hz
+        with self._lock:
+            if not self.controller.busy() and self.goals:
+                self.controller.set_goal(self.goals.popleft(), self.sim)
+        self.controller.update(self.sim, dt)
+        self.sim.step(max(1, round(dt / self.sim.timestep)))
+
+    def _finished(self) -> str | None:
+        if self._stop.is_set():
+            return "stopped"
+        if self.stop_on_success and not self.custom_task and self.scene.success(self.sim):
+            return "success"
+        if self.done_flag and not self.goals and not self.controller.busy():
+            return "model_done"
+        if self.sim.time >= self.max_time:
+            return "time_limit"
+        if self.decisions >= self.max_decisions and not self.goals and not self.controller.busy():
+            return "decision_limit"
+        return None
+
+    def run(self, seed: int | None = None, viewer: bool = False) -> dict:
+        self._stop.clear()
+        self.reset(seed)
+        model_name = self.cfg["model"].get("model", self.cfg["model"]["type"])
+        self.recorder.start(self.cfg, {"model": str(model_name).replace("/", "_")})
+        if viewer:
+            self.sim.launch_viewer()
+        self.status = {"state": "running", "mode": self.mode}
+        wall0 = time.monotonic()
+        try:
+            reason = self._run_sync(viewer) if self.mode == "sync" else self._run_realtime(viewer)
+        finally:
+            self.status = {"state": "idle"}
+        summary = {
+            # success is only known for the scene's own task
+            "reason": reason, "success": None if self.custom_task else self.scene.success(self.sim), "sim_time": round(self.sim.time, 2),
+            "wall_time": round(time.monotonic() - wall0, 2), "decisions": self.decisions,
+            "parse_errors": self.parse_errors,
+            "mean_latency": round(float(np.mean(self.latencies)), 3) if self.latencies else None,
+            "task": self.task, "system_prompt": self.prompt.system,
+        }
+        summary["run_dir"] = self.recorder.finish(summary)
+        self.last_summary = summary
+        return summary
+
+    def _pace(self, wall0, sim0):
+        if self.rt_factor <= 0:
+            return
+        ahead = (self.sim.time - sim0) / self.rt_factor - (time.monotonic() - wall0)
+        if ahead > 0:
+            time.sleep(ahead)
+
+    def _viewer_ok(self, viewer):
+        return not viewer or getattr(self.sim, "viewer_running", lambda: True)()
+
+    def _run_sync(self, viewer):
+        paced = viewer or self.ui_cameras
+        while True:
+            if (r := self._finished()):
+                return r
+            if not self._viewer_ok(viewer):
+                return "viewer_closed"
+            if not self.goals and not self.controller.busy():
+                obs = self.observe()
+                self.status.update(thinking=True)
+                d = self.think(obs)
+                self.status.update(thinking=False)
+                self._apply(d, obs, self._last_prompt_text)
+                if not d.goals:
+                    # nothing to execute: let a little sim time pass so time limits still work
+                    for _ in range(int(self.control_hz * 0.2)):
+                        self._control_tick()
+                wall0, sim0 = time.monotonic(), self.sim.time
+            self._control_tick()
+            self._render_ui()
+            self._record_video()
+            self.sim.sync_viewer()
+            if paced:
+                self._pace(wall0, sim0)
+
+    def _run_realtime(self, viewer):
+        obs_req = threading.Event()
+        obs_box: list[Observation] = []
+        obs_ready = threading.Event()
+
+        def brain():
+            while not self._stop.is_set():
+                obs_ready.clear()
+                obs_req.set()
+                if not obs_ready.wait(timeout=5):
+                    continue
+                obs = obs_box.pop()
+                self.status.update(thinking=True)
+                d = self.think(obs)
+                self.status.update(thinking=False)
+                if self._stop.is_set():
+                    break
+                self._apply(d, obs, self._last_prompt_text)
+                if not self.pipelined:   # wait until the chunk has been executed
+                    while (self.goals or self.controller.busy()) and not self._stop.is_set():
+                        time.sleep(0.005)
+
+        th = threading.Thread(target=brain, daemon=True)
+        th.start()
+        wall0, sim0 = time.monotonic(), self.sim.time
+        try:
+            while True:
+                if (r := self._finished()):
+                    return r
+                if not self._viewer_ok(viewer):
+                    return "viewer_closed"
+                if obs_req.is_set():       # render on the physics thread (OpenGL context lives here)
+                    obs_req.clear()
+                    obs_box.append(self.observe())
+                    obs_ready.set()
+                self._control_tick()
+                self._render_ui()
+                self._record_video()
+                self.sim.sync_viewer()
+                self._pace(wall0, sim0)
+        finally:
+            self._stop.set()
+            th.join(timeout=1)

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.2 \
+            git /repo --redact --verbose --exit-code 1
+
+  tests:
+    name: tests (Python 3.11)
+    runs-on: ubuntu-latest
+    env:
+      MUJOCO_GL: osmesa              # software offscreen rendering, no GPU on runners
+      SKYDIVE_REQUIRE_ASSETS: "1"    # simulation tests must run, not skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - run: pip install -e ".[dev]"
+      - uses: actions/cache@v4
+        with:
+          path: assets
+          key: menagerie-${{ hashFiles('scripts/fetch_assets.py') }}
+      - run: python scripts/fetch_assets.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: skydive list
+      - run: pytest -q

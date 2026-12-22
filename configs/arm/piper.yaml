@@ -1,0 +1,12 @@
+type: mjcf
+description: AgileX PiPER, 6-DoF with built-in parallel gripper
+mjcf: menagerie/agilex_piper/piper.xml
+root_body: base_link
+joints: [joint1, joint2, joint3, joint4, joint5, joint6]
+actuators: [joint1, joint2, joint3, joint4, joint5, joint6]
+flange_body: link6
+home_q: [0, 1.449, -1.108, 0, 1.017, 0]   # tool tilted ~17° from vertical, TCP about (0.31, 0, 0.15)
+tool_down: false        # the wrist cannot point the tool straight down at a useful height
+# Weak wrist servos (kp 10) with joint friction: softer gains and a short lead stop the
+# Cartesian controller from oscillating.
+controller_hints: {pos_gain: 0.3, rot_gain: 0.3, max_lead: 0.05}

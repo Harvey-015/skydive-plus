@@ -1,0 +1,7 @@
+# A model you serve yourself on a school / cloud GPU, e.g.
+#   vllm serve Qwen/Qwen2.5-VL-7B-Instruct --port 8000
+# then forward the port (ssh -L 8000:localhost:8000 user@cluster) or use the server's address.
+type: openai_compatible
+base_url: http://localhost:8000/v1
+model: Qwen/Qwen2.5-VL-7B-Instruct
+api_key_env: null

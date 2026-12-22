@@ -1,0 +1,2 @@
+type: remote_url     # a model server you can reach directly
+url: http://YOUR-SERVER:8000/v1

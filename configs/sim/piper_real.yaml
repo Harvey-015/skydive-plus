@@ -1,0 +1,11 @@
+# Real AgileX PiPER (use with arm=piper end_effector=piper_gripper).
+# driver: fake  -> software stand-in, never touches hardware (default)
+# driver: sdk   -> the real arm over CAN (Linux, `pip install piper_sdk`, can0 up);
+#                  refuses to start unless SKYDIVE_ALLOW_REAL_ROBOT=1 is set in the shell.
+type: piper_real
+driver: fake
+can_port: can0
+speed_percent: 30        # SDK speed percentage for MOVE J
+max_joint_speed: 0.6     # rad/s, applied to every command
+home_speed: 0.3          # rad/s when reset moves to the home pose
+timestep: 0.01           # one control tick

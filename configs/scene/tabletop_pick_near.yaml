@@ -1,0 +1,10 @@
+# Same task with the cubes closer to the base, for small arms such as PiPER
+# (626 mm reach; with the tool pointing down it works best 0.2-0.35 m in front of the base).
+type: tabletop_pick
+target: red
+distractors: [blue, green]
+x_range: [0.24, 0.32]
+y_range: [-0.12, 0.12]
+min_spacing: 0.07
+lift_height: 0.08        # success: cube centre 8 cm above its resting height
+task: Pick up the red cube and lift it about 10 cm off the table.

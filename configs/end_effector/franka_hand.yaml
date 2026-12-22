@@ -1,0 +1,9 @@
+type: mjcf
+description: Franka parallel gripper (8 cm stroke)
+mjcf: menagerie/franka_emika_panda/hand.xml
+root_body: hand
+actuators: [actuator8]
+open_ctrl: [255]
+close_ctrl: [0]
+tcp_pos: [0, 0, 0.1034]
+contact_bodies: [left_finger, right_finger]

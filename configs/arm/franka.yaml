@@ -1,0 +1,8 @@
+type: mjcf
+description: Franka Emika Panda, 7-DoF
+mjcf: menagerie/franka_emika_panda/panda_nohand.xml
+root_body: link0
+joints: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+actuators: [actuator1, actuator2, actuator3, actuator4, actuator5, actuator6, actuator7]
+attachment_site: attachment_site
+home_q: [0, 0, 0, -1.5708, 0, 1.5708, -0.7853]

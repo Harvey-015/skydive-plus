@@ -1,0 +1,8 @@
+type: mjcf
+description: Universal Robots UR5e, 6-DoF
+mjcf: menagerie/universal_robots_ur5e/ur5e.xml
+root_body: base
+joints: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint, wrist_1_joint, wrist_2_joint, wrist_3_joint]
+actuators: [shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3]
+attachment_site: attachment_site
+home_q: [3.1416, -1.5708, 1.5708, -1.5708, -1.5708, 0]   # facing +x, tool down

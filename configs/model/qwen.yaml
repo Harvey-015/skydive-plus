@@ -1,0 +1,4 @@
+type: openai_compatible   # Alibaba DashScope, needs DASHSCOPE_API_KEY
+base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+api_key_env: DASHSCOPE_API_KEY
+model: qwen-vl-max        # check the console for the newest Qwen VL model name

@@ -1,0 +1,5 @@
+type: workspace
+low: [0.15, -0.45, 0.005]
+high: [0.75, 0.45, 0.60]
+max_step: 0.10
+max_speed: 0.30

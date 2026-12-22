@@ -1,0 +1,5 @@
+type: webcam              # pip install -e ".[camera]"
+device: 0
+also_sim_cameras: [front]
+# device: 0 = first USB camera; also a video file path or stream URL (rtsp://...)
+# standing in for a camera, e.g. device: clips/table.mp4
