@@ -252,6 +252,11 @@ class MujocoBackend(SimBackend):
         half = np.tan(np.radians(self.model.cam_fovy[cam]) / 2)
         return float(0.5 + x / -z / (2 * half * aspect)), float(0.5 - y / -z / (2 * half))
 
+    def camera_view(self, camera):
+        cam = self.model.camera(self._camera(camera)).id
+        return (self.data.cam_xpos[cam].copy(), self.data.cam_xmat[cam].reshape(3, 3).copy(),
+                float(self.model.cam_fovy[cam]))
+
     def body_pos(self, name: str):
         return self.data.body(name).xpos.copy()
 

@@ -28,6 +28,7 @@ include = ["skydive_plus*"]
 [tool.setuptools.package-data]
 "skydive_plus.prompts" = ["templates/*.md"]
 "skydive_plus.ui" = ["static/*"]
+"skydive_plus.code_runners" = ["ros2_image/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

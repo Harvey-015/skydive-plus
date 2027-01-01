@@ -93,6 +93,21 @@ Skydive 没有 API，它看屏幕、用鼠标和键盘操作。所以平台给�
 
 其他任务或机械臂照常加在后面，如 `skydive ui --skydive scene=tabletop_stack`。
 
+### 让模型写 ROS 2 程序控制机械臂
+除了每轮给几步小动作，模型也可以写一段 ROS 2（Jazzy，Python）程序：程序读取相机和夹爪状态，请求移动和开合夹爪；输出和报错会交回模型继续修改。程序在断网的 Docker 容器里运行，平台本身不用装 ROS，所有移动仍经过安全层。
+
+需要先装 Docker（Windows 用 Docker Desktop），并构建一次镜像（约 1.5 GB）：
+
+```
+docker build -t skydive-ros2 skydive_plus/code_runners/ros2_image
+skydive run action_space=ros2_code model=program_file perception.cameras=[front,top]   # 运行示例程序：从俯视画面里找到红色方块并抓起
+skydive run action_space=ros2_code model=program_file model.files=[我的程序.py]         # 运行自己写的程序
+skydive run action_space=ros2_code model=claude perception.cameras=[front,top]         # 由大模型写程序（调用付费 API）
+skydive ui  action_space=ros2_code model=panel perception.cameras=[front,top]          # 在网页的“直接输入”框里粘贴程序
+```
+
+程序能用的话题和动作见 `examples/ros2_pick_cube.py`，完整说明会自动写进给模型的提示词。不加 `action_space=ros2_code` 就是原来的直接控制。
+
 ### 看模型怎么想
 两个网页上都有“思路窗口”，也可以直接打开 `/thoughts`。它逐步显示模型看到的画面、写下的理由、动作和结果，最新的在最上面。
 

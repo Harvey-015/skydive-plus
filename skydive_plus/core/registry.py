@@ -13,6 +13,7 @@ from typing import Any, Callable
 KINDS = (
     "model", "arm", "end_effector", "sim", "scene", "perception", "sensor",
     "action_space", "controller", "prompt", "safety", "recorder", "finetune", "compute",
+    "code_runner",
 )
 
 _REGISTRY: dict[str, dict[str, type]] = {k: {} for k in KINDS}
@@ -33,6 +34,7 @@ _BUILTIN_PACKAGES = {
     "recorder": "skydive_plus.recorders",
     "finetune": "skydive_plus.finetune",
     "compute": "skydive_plus.compute",
+    "code_runner": "skydive_plus.code_runners",
 }
 
 

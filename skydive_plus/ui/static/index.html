@@ -128,7 +128,7 @@
         <button data-done="1" aria-label="done">✔ 完成</button>
       </div>
       <details style="margin-top:10px">
-        <summary class="muted">直接输入动作 JSON</summary>
+        <summary class="muted">直接输入动作 JSON 或 ROS 2 程序</summary>
         <textarea id="raw" aria-label="raw action json">{"thought": "", "actions": [{"move": [0, 0, -2], "rotate": 0, "gripper": "keep", "duration": 0.5}], "done": false}</textarea>
         <div class="row"><button id="send-raw" aria-label="send raw action">发送</button></div>
       </details>
@@ -248,7 +248,8 @@ async function poll() {
   renderLog(S.log || []);
   $("who").hidden = !S.panel;
   const panelOn = S.panel && running;
-  document.querySelectorAll("#pad button, #send-raw").forEach(b => b.disabled = !panelOn);
+  document.querySelectorAll("#pad button").forEach(b => b.disabled = !panelOn || S.program);
+  $("send-raw").disabled = !panelOn;       // with action_space=ros2_code: a program, or DONE
   $("start").disabled = running; $("stop").disabled = !running;
   $("reset").disabled = running; $("apply").disabled = running;
   syncModules(S.selection);

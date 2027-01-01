@@ -1,0 +1,2 @@
+type: program_file            # runs programs you wrote yourself; use with action_space=ros2_code
+files: [examples/ros2_pick_cube.py]

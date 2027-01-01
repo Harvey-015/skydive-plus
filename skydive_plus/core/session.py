@@ -25,8 +25,9 @@ import numpy as np
 
 from ..action_spaces.base import MultiArmActions
 from ..controllers.multi import MultiArmController
+from .program import ProgramDriver
 from .registry import build
-from .types import Decision, EEGoal, JointGoal, MultiGoal, Observation
+from .types import Decision, EEGoal, JointGoal, MultiGoal, Observation, Program
 
 # never repeats, also after a restart, so an open page can tell old steps from new ones
 _step_ids = itertools.count(int(time.time() * 1000))
@@ -55,6 +56,8 @@ def _describe(goals: list, ref: dict) -> list[dict]:
 
 
 def _change(g, ref: dict) -> dict[str, Any]:
+    if isinstance(g, Program):
+        return {"program": g.code}
     if isinstance(g, MultiGoal):
         return {"arms": {n: _change(one, ref[n]) for n, one in g.goals.items()}}
     a: dict[str, Any] = {}
@@ -100,16 +103,29 @@ class Session:
         self.action_space = build("action_space", cfg["action_space"])
         if self.sim.multi_arm:
             names = list(self.sim.arms)
-            self.action_space = MultiArmActions(self.action_space, names)
+            if not self.action_space.whole_robot:
+                self.action_space = MultiArmActions(self.action_space, names)
             self.controller = MultiArmController({n: build("controller", cfg["controller"]) for n in names})
         else:
             self.controller = build("controller", cfg["controller"])
         self.safety = build("safety", cfg.get("safety") or {"type": "none"})
-        self.prompt = build("prompt", cfg.get("prompt") or {"type": "default"})
+        prompt = dict(cfg.get("prompt") or {"type": "default"})
+        if self.action_space.template and prompt["type"] == "default":
+            prompt.setdefault("template", self.action_space.template)
+        self.prompt = build("prompt", prompt)
         self.recorder = build("recorder", cfg.get("recorder") or {"type": "none"})
         self.compute = build("compute", cfg.get("compute") or {"type": "local"})
         self.compute.start()
         self.model = build("model", self.compute.configure_model(cfg["model"]))
+
+        self.program: ProgramDriver | None = None
+        if self.action_space.runner:
+            if self.pipelined:
+                raise ValueError("run.pipelined does not work with programs; set it to false")
+            controllers = getattr(self.controller, "controllers", {"": self.controller})
+            self.program = ProgramDriver(self.action_space.runner, self.sim, self.safety, controllers,
+                                         self.sensors, self.perception)
+            self.action_space.runner.start(list(self.sim.arms), list(self.perception.capture(self.sim)))
 
         self.status: dict[str, Any] = {"state": "idle"}
         self.log: deque[dict] = deque(maxlen=200)
@@ -193,6 +209,8 @@ class Session:
 
     def halt(self):
         """Stop the motion now and forget what was queued; the run goes on."""
+        if self.program:
+            self.program.stop("the operator stopped it")
         clear = getattr(self.model, "clear", None)
         if clear:
             clear()
@@ -200,15 +218,24 @@ class Session:
 
     def pending(self) -> int:
         """Motions still to be finished, including button presses not looked at yet."""
-        motions = len(self.goals) + int(self.controller.busy())
+        motions = len(self.goals) + int(self.controller.busy() or self._program_running())
         if not hasattr(self.model, "open_presses"):
             return motions
         # a press counts until its result was observed, so at 0 the live values are its result
         waiting = self.model.inbox.qsize()
         return waiting + max(motions, self.model.open_presses() - waiting)
 
+    def _program_running(self) -> bool:
+        return self.program is not None and self.program.busy()
+
+    def _moving(self) -> bool:
+        """Is the last decision still being carried out?"""
+        return bool(self.goals) or self.controller.busy() or self._program_running()
+
     def close(self):
-        """Release the renderer, viewer, camera and compute (e.g. an SSH tunnel)."""
+        """Release the renderer, viewer, camera, compute (e.g. an SSH tunnel) and code runner."""
+        if self.action_space.runner:
+            self.action_space.runner.close()
         self.perception.close()
         self.sim.close()
         self.compute.stop()
@@ -300,7 +327,7 @@ class Session:
             return Decision(raw=raw, goals=goals, done=done, thought=thought, latency=latency, usage=usage)
         except Exception as e:
             self.parse_errors += 1
-            self.feedback.append(f"your last reply could not be parsed ({e}); follow the JSON format")
+            self.feedback.append(f"your last reply could not be parsed ({e}); follow the reply format")
             return Decision(raw=raw, goals=[], error=f"parse error: {e}", latency=latency, usage=usage)
 
     def _apply(self, d: Decision, obs: Observation, prompt_text: str):
@@ -310,6 +337,8 @@ class Session:
         self.notes = []
         start = ref = self.controller.reference(self.sim)
         for g in d.goals:
+            if isinstance(g, Program):      # its motions are filtered one by one while it runs
+                continue
             g, notes = self.safety.filter_all(g, ref, self.sim)
             self.feedback += notes
             self.notes += notes
@@ -320,9 +349,12 @@ class Session:
             if self.pipelined:
                 self.goals.clear()      # newest decision wins
             self.goals.extend(safe)
+        for g in d.goals:
+            if isinstance(g, Program):
+                self.program.start(g.code)
         self.done_flag = d.done
         entry = {"t": round(obs.t, 3), "latency": round(d.latency, 3), "thought": d.thought,
-                 "raw": d.raw, "error": d.error, "n_goals": len(safe), "done": d.done,
+                 "raw": d.raw, "error": d.error, "n_goals": len(d.goals) if self.program else len(safe), "done": d.done,
                  "state": obs.state, "sensors": obs.sensors, "usage": d.usage,
                  "prompt_text": prompt_text}
         self.log.append(entry)
@@ -339,7 +371,7 @@ class Session:
             pics = {n: _jpeg(img) for n, img in obs.images.items()} if self.ui_cameras else {}
         self.steps.append({"id": next(_step_ids), "n": self.decisions, "t": round(obs.t, 2), "latency": round(d.latency, 2),
                            "thought": d.thought, "actions": _describe(d.goals, start), "notes": list(self.notes),
-                           "error": d.error, "done": d.done, "before": _tip(self.live), "after": None, "pics": pics})
+                           "error": d.error, "done": d.done, "output": None, "before": _tip(self.live), "after": None, "pics": pics})
 
     def _close_step(self):
         if self.steps and self.steps[-1]["after"] is None:
@@ -358,22 +390,37 @@ class Session:
                 self._halt.clear()
                 self.goals.clear()
                 self.controller.hold(self.sim)
+                if self.program:
+                    self.program.abort(why or "stopped")
             if not self.controller.busy() and self.goals:
                 self.controller.set_goal(self.goals.popleft(), self.sim)
+        if self.program and (ended := self.program.tick()):
+            self._program_ended(ended)
         self.controller.update(self.sim, dt)
         self.sim.step(max(1, round(dt / self.sim.timestep)))
         self.scene.update(self.sim)
+
+    def _program_ended(self, e) -> None:
+        how = f"was stopped: {e.why}" if e.code is None else \
+            "ended normally" if e.code == 0 else f"failed with exit code {e.code}"
+        limits = "; ".join(self.program.notes)
+        self.notes = self.notes + self.program.notes
+        text = f"your program {how}" + (f" (safety layer: {limits})" if limits else "")
+        self.feedback.append(f"{text}. It printed:\n{e.output.strip() or '(nothing)'}\n")
+        if self.steps:
+            self.steps[-1]["output"] = f"{text}\n{e.output.strip()}".strip()
+            self.steps[-1]["notes"] = list(self.notes)
 
     def _finished(self) -> str | None:
         if self._stop.is_set():
             return "stopped"
         if self.stop_on_success and not self.custom_task and self.scene.success(self.sim):
             return "success"
-        if self.done_flag and not self.goals and not self.controller.busy():
+        if self.done_flag and not self._moving():
             return "model_done"
         if self.sim.time >= self.max_time:
             return "time_limit"
-        if self.decisions >= self.max_decisions and not self.goals and not self.controller.busy():
+        if self.decisions >= self.max_decisions and not self._moving():
             return "decision_limit"
         return None
 
@@ -392,6 +439,10 @@ class Session:
         finally:
             self.status = {"state": "idle"}
             self.think_start = None
+            if self._program_running():
+                self.program.finish()
+                if self.steps:
+                    self.steps[-1]["output"] = "the run ended before the program did"
         self._show_now()
         self._close_step()
         summary = {
@@ -407,9 +458,11 @@ class Session:
         return summary
 
     def _pace(self, wall0, sim0):
-        if self.rt_factor <= 0:
+        # a program runs in real time, so the simulation must not race ahead of it
+        factor = self.rt_factor if self.rt_factor > 0 else 1.0 if self._program_running() else 0
+        if factor <= 0:
             return
-        ahead = (self.sim.time - sim0) / self.rt_factor - (time.monotonic() - wall0)
+        ahead = (self.sim.time - sim0) / factor - (time.monotonic() - wall0)
         if ahead > 0:
             time.sleep(ahead)
 
@@ -423,7 +476,7 @@ class Session:
                 return r
             if not self._viewer_ok(viewer):
                 return "viewer_closed"
-            if not self.goals and not self.controller.busy():
+            if not self._moving():
                 obs = self.observe()
                 self.status.update(thinking=True)
                 d = self.think(obs)
@@ -438,7 +491,7 @@ class Session:
             self._render_ui()
             self._record_video()
             self.sim.sync_viewer()
-            if paced:
+            if paced or self._program_running():
                 self._pace(wall0, sim0)
 
     def _run_realtime(self, viewer):
@@ -460,7 +513,7 @@ class Session:
                     break
                 self._apply(d, obs, self._last_prompt_text)
                 if not self.pipelined:   # wait until the chunk has been executed
-                    while (self.goals or self.controller.busy()) and not self._stop.is_set():
+                    while self._moving() and not self._stop.is_set():
                         time.sleep(0.005)
 
         th = threading.Thread(target=brain, daemon=True)

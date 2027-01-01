@@ -9,6 +9,8 @@ from ..core.types import Goal
 class Controller(ABC):
     """Turns goals into actuator commands at the control rate (e.g. 100 Hz)."""
 
+    goal_type: type = Goal     # the kind of goal set_goal takes
+
     @abstractmethod
     def reset(self, sim) -> None: ...
 

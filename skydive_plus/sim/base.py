@@ -84,6 +84,11 @@ class SimBackend(ABC):
         height from the top left; None if unknown or behind the camera."""
         return None
 
+    def camera_view(self, camera: str) -> tuple[np.ndarray, np.ndarray, float] | None:
+        """(position, rotation matrix, vertical field of view in degrees) of a camera in the
+        world; it looks along its -z axis, +y is up in the picture. None if unknown."""
+        return None
+
     @abstractmethod
     def body_pos(self, name: str) -> np.ndarray: ...
 

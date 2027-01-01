@@ -146,7 +146,7 @@ class App:
             status=s.status, mode=s.mode, task=s.task, scene_task=s.scene.task,
             custom_task=s.custom_task, cameras=list(s.ui_cameras), live=s.live,
             model=s.cfg["model"].get("model", model_type), model_type=model_type,
-            panel=hasattr(s.model, "submit"), decisions=getattr(s, "decisions", 0),
+            panel=hasattr(s.model, "submit"), program=s.program is not None, decisions=getattr(s, "decisions", 0),
             log=[{k: e.get(k) for k in ("t", "latency", "thought", "raw", "error", "done",
                                          "prompt_text")} for e in list(s.log)[-20:]],
         )
@@ -228,6 +228,8 @@ class App:
             return 200, {"ok": True}
         if cmd == "panel":
             reply = body.get("raw")
+            if reply is None and s.program:
+                return 409, {"error": "the buttons need action_space=ee_delta; send a program instead"}
             if reply is None:
                 act = {"move": body.get("move", [0, 0, 0]), "rotate": body.get("rotate", 0),
                        "gripper": body.get("gripper", "keep"), "duration": body.get("duration", 0.5)}

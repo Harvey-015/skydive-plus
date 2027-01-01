@@ -1,7 +1,7 @@
 # 架构
 
 ## 已实现（里程碑 1）
-- `skydive_plus/core/registry.py`：14 类模块的注册表。`register(kind, name)` 注册实现；`build(kind, cfg)` 按 `cfg["type"]` 实例化，其余键作为参数；`type: 包.模块:类名` 加载外部插件。
+- `skydive_plus/core/registry.py`：15 类模块的注册表。`register(kind, name)` 注册实现；`build(kind, cfg)` 按 `cfg["type"]` 实例化，其余键作为参数；`type: 包.模块:类名` 加载外部插件。
 - `skydive_plus/core/config.py`：读取 `configs/default.yaml`；`defaults` 从 `configs/<组>/<名>.yaml` 选模块；命令行 `组=名` 整组替换，`a.b=值` 改单项（值按 YAML 解析）。
 - `skydive_plus/core/types.py`：`Observation`（时间、图像、状态、传感器、真值）、`EEGoal` / `JointGoal`（执行层目标）、`Decision`。
 - 各类模块的抽象接口：`models/base.py`、`sim/base.py`、`scenes/base.py`、`perception/base.py`、`sensors/base.py`、`action_spaces/base.py`、`controllers/base.py`、`safety/base.py`、`recorders/base.py`、`finetune/base.py`、`prompts/base.py`；机械臂和末端是数据类（`arms/base.py`、`end_effectors/base.py`），新型号只写 YAML。
@@ -79,6 +79,15 @@
 - 执行层：`diff_ik` 新增 `servo_delay`，给关节响应慢的手臂用（ALOHA 的关节阻尼大，原来的逐步修正会振荡）。
 - 任务（`scenes/dual.py`）：`dual_handover` 要求两只夹爪在空中同时夹住过长条，最后放进右侧区域并松开；`dual_lift` 要求双手夹住抬高 10 cm 以上且倾斜小于 10°。脚本基线按场景给的步骤执行。
 - 限制：夹爪始终竖直朝下，只能绕竖直轴转；原有的单臂任务可以在 ALOHA 上打开，但脚本基线不会做。
+
+## 已实现：模型写 ROS 2 程序（`action_space=ros2_code`）
+- 数据流：模型回复一段 Python → 动作空间 `program` 取出程序 → `code_runner` 在容器里运行 → 程序的移动请求 → `core/program.py` 切成不超过 5 cm 的小段，逐段过安全层 → 执行层。程序结束后，退出码、输出末尾 4000 字和安全层的修改写进下一轮提示词。
+- `code_runners/`（新的模块类别 `code_runner`）：接口在 `base.py`，实现 `ros2`。ROS 2 接口节点（`ros2_image/host.py`）和程序都在同一个容器里，平台只通过容器的标准输入输出收发消息，所以平台不依赖 ROS。`host.py` 由平台启动容器时送进去，只有改了消息定义（`skydive_interfaces`）才需要重建镜像。
+- 隔离：`--network none`、只读文件系统、非 root、去掉全部 capabilities、限制内存、CPU 和进程数；不挂载本机目录。程序超时、按 HALT 或运行结束时，容器里除接口节点外的进程全部杀掉；容器没有反应时整个删除，下次自动重启。程序可能破坏同一容器里的接口节点，所以平台不信任容器发来的内容：检查格式和数值，再过安全层。
+- ROS 接口：动作 `/move`、`/gripper`（自定义类型 `skydive_interfaces`）；话题 `/tcp_pose`、`/touching`、`/joint_states`、`/camera/<名>/image_raw|camera_info|pose`（标准类型）。双臂机器人的动作和状态加手臂名前缀，如 `/left/move`，两臂各自排队，可同时动。没有物体真值。只渲染程序订阅了的相机。
+- 时间：程序运行时仿真按真实时间走（`sync` 模式也是），模型思考时照旧暂停。
+- 模型 `program_file`：依次运行写好的程序文件。提示词模板 `program.md` 随动作空间自动选用。
+- 限制：只能控制夹爪位置，要求 `controller=diff_ik` 或 `direct`；不支持 `run.pipelined=true`；容器外的 ROS 节点（如 RViz）连不进来。
 
 ## 尚未实施的设计（2026-12-21 确认）
 要点：

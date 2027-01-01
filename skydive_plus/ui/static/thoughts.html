@@ -24,6 +24,7 @@
   dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:6px 0 0; }
   dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
   .bad { color:var(--bad); }
+  .code { font:13px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap; max-height:240px; overflow:auto; }
 </style>
 </head>
 <body>
@@ -48,6 +49,7 @@ const ARM_NAMES = {left: "左手", right: "右手"};
 const perArm = (arms, text) => Object.entries(arms).map(([n, a]) => `${ARM_NAMES[n] || n}：${text(a)}`).join("；");
 
 function actionText(a) {
+  if (a.program !== undefined) return `运行程序（${a.program.trim().split("\n").length} 行）`;
   if (a.arms) return perArm(a.arms, actionText);
   const out = [], [x, y, z] = a.move_cm || [0, 0, 0];
   if (x) out.push(`${x > 0 ? "前" : "后"} ${Math.abs(x)} cm`);
@@ -89,6 +91,8 @@ function card(s, n) {
   }
   if (s.error) row("出错", s.error, "bad");
   if (s.actions.length) row("动作", s.actions.map(actionText).join(" → "));
+  for (const a of s.actions) if (a.program !== undefined) row("程序", a.program, "code");
+  if (s.output) row("程序输出", s.output, "code");
   if (s.done) row("判断", "任务已完成");
   if (s.notes.length) row("安全层", s.notes.join("；"));
   row("结果", resultText(s));

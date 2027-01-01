@@ -41,4 +41,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - run: skydive list
+      - run: docker build -t skydive-ros2 skydive_plus/code_runners/ros2_image
       - run: pytest -q
+        env:
+          SKYDIVE_REQUIRE_ROS2: "1"    # the ROS 2 container tests must run, not skip
