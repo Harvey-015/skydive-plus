@@ -12,6 +12,11 @@ python scripts/fetch_assets.py
 ```
 没有图形界面的 Linux 上需要 `MUJOCO_GL=egl`（有 GPU 驱动）或 `MUJOCO_GL=osmesa`（装 `libosmesa6`）。Windows 不用设。
 
+ROS 2 程序的容器测试（`tests/test_ros2_container.py`）需要 Docker 和镜像，没有镜像时跳过，设 `SKYDIVE_REQUIRE_ROS2=1` 则改为必须运行（CI 已设）：
+```
+docker build -t skydive-ros2 skydive_plus/code_runners/ros2_image
+```
+
 ## 命令
 | 命令 | 预期 |
 | --- | --- |

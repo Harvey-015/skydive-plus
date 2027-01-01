@@ -36,6 +36,7 @@ class DiffIK(Controller):
     rest, the remaining error (it sags under its own weight) is taken out slowly at
     ``settle_gain`` per second."""
 
+    goal_type = EEGoal
     DEFAULTS = dict(damping=0.05, pos_gain=0.6, rot_gain=0.6, max_dq=0.05, nullspace_gain=0.02,
                     max_lead=0.15, servo_delay=None, settle_gain=4.0)
 

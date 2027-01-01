@@ -1,0 +1,5 @@
+type: program                 # the model writes a program instead of small steps
+runner:
+  type: ros2                  # ROS 2 in a Docker container without network; build the image first (README)
+  image: skydive-ros2
+  timeout: 120                # seconds one program may run

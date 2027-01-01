@@ -11,6 +11,8 @@ from .base import Controller
 class JointPosition(Controller):
     """Linear interpolation of joint targets. Pair with the `joint_delta` action space."""
 
+    goal_type = JointGoal
+
     def __init__(self, interpolate: bool = True):
         self.interpolate = interpolate
 

@@ -39,6 +39,10 @@ class ActionSpace(ABC):
     """How a model expresses motion: the format it is told to write, and how that text
     becomes controller goals."""
 
+    runner = None              # a CodeRunner, if the model writes programs
+    whole_robot = False        # True: handles robots with several arms by itself
+    template: str | None = None    # prompt template to use unless the config names one
+
     @abstractmethod
     def instructions(self) -> str:
         """Format description inserted into the prompt."""

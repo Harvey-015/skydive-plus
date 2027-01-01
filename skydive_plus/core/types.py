@@ -57,6 +57,13 @@ class MultiGoal(Goal):
 
 
 @dataclass
+class Program(Goal):
+    """A whole program instead of one motion; what it asks for becomes goals while it runs
+    (see core/program.py)."""
+    code: str = ""
+
+
+@dataclass
 class Decision:
     """One brain step: what the model saw, said, and what it turned into."""
     raw: str

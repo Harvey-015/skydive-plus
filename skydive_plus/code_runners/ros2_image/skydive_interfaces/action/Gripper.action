@@ -1,0 +1,6 @@
+bool close                     # true = close, false = open
+---
+bool success
+string message
+bool touching                  # the fingers press on something
+---

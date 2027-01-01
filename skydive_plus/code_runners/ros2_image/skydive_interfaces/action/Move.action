@@ -1,0 +1,9 @@
+# Move the gripper tip in a straight line.
+geometry_msgs/Point position   # where to, world frame [m]
+float64 rotate_deg             # turn about the vertical axis, relative to now (+ = counter-clockwise from above)
+float64 duration               # seconds; 0 = choose a comfortable speed
+---
+bool success                   # false: the target was not reached, see message
+string message
+geometry_msgs/Point position   # where the tip really is now
+---
